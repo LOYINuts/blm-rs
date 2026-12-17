@@ -14,7 +14,7 @@
 #   revert   - Revert a previous commit
 #
 # Scopes (optional):
-#   ui, audio, bili, lyrics, storage, i18n, platform, packaging, ci, docs, deps
+#   ui, audio, bili, covers, lyrics, storage, state, i18n, platform, logging, models, packaging, ci, docs, deps
 #
 # Example:
 #   feat(audio): prioritize Hi-Res FLAC streams when available
