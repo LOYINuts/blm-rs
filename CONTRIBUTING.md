@@ -3,7 +3,19 @@
 ## Setup
 
 - Rust 2024（Windows 使用 `stable-x86_64-pc-windows-gnu` + MinGW，Linux 需安装 README 列出的 ALSA/GTK/XKB/SSL 开发包，macOS 使用默认稳定工具链）。
-- 克隆后启用仓库本地 Git 钩子与提交模板：
+- 克隆后运行初始化脚本，启用仓库本地 Git 钩子与提交模板：
+
+```powershell
+.\scripts\setup.ps1
+```
+
+Linux / macOS：
+
+```bash
+bash scripts/setup.sh
+```
+
+脚本等价于：
 
 ```powershell
 git config core.hooksPath .githooks
@@ -12,12 +24,40 @@ git config commit.template .gitmessage
 
 ## Checks
 
-提 PR 前确保以下检查全部通过：
+提 PR 前运行统一检查脚本：
 
 ```powershell
+.\scripts\check.ps1
+```
+
+Linux / macOS：
+
+```bash
+bash scripts/check.sh
+```
+
+脚本会依次执行：
+
+```powershell
+git diff --check
 cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+```
+
+CI 还会在 Windows GNU、Linux x64、macOS Apple Silicon 上执行 `cargo build --locked --release`，并运行 `cargo audit` 安全检查。
+
+## Branch & Pull Request Workflow
+
+- `main` 受保护：禁止直接 push、force push 和删除，要求通过 PR 合并。
+- 从 `main` 创建短生命周期分支，例如 `feat/download-manager`、`fix/seek-crash`、`chore/workflow-hardening`。
+- 使用 PR 模板填写变更说明与验证结果；CI 检查通过后优先使用 **Squash and merge**，如果提交已经按逻辑拆分且都符合 Conventional Commits，也可以使用 **Rebase and merge**，保持 `main` 为线性历史。
+- PR 标题与提交信息使用 Conventional Commits；每个 PR 尽量只包含一个逻辑变更。
+- GitHub Ruleset 与仓库合并设置可通过管理员账号执行：
+
+```powershell
+gh auth login
+.\scripts\configure-github.ps1
 ```
 
 ## Code Rules
@@ -42,4 +82,17 @@ cargo test
 ```
 
 - **Types**: `feat`, `fix`, `refactor`, `perf`, `docs`, `test`, `build`, `ci`, `chore`, `style`, `revert`
-- **Scopes**: `ui`, `audio`, `bili`, `lyrics`, `storage`, `i18n`, `platform`, `packaging`, `ci`, `docs`, `deps`
+- **Scopes**: `ui`, `audio`, `bili`, `covers`, `lyrics`, `storage`, `state`, `i18n`, `platform`, `logging`, `models`, `packaging`, `ci`, `docs`, `deps`
+
+## Release
+
+- 发布版本与 `Cargo.toml` 的 `version` 保持一致。
+- 更新文案与依赖后，确保 `main` 上所有 CI 检查通过，并创建/推送 annotated tag：
+
+```powershell
+git tag -a v0.1.0 -m "Release v0.1.0"
+git push origin v0.1.0
+```
+
+- 推送 `v*` 标签后由 GitHub Actions 自动构建 Windows/Linux/macOS 产物，生成 `SHA256SUMS.txt`，并通过 GitHub Releases 自动生成发布说明。
+- 发布说明统一使用 GitHub Release Notes，不再维护单独的变更日志文件。
