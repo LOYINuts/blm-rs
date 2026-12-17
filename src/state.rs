@@ -891,6 +891,7 @@ impl AppState {
                     ));
                     t!("toast-corrupt-unbacked", file = issue.file_name.as_str()).to_string()
                 }
+                #[cfg(windows)]
                 LoadIssueKind::AuthDecryptFailed => {
                     crate::logging::warn(format!(
                         "Could not decrypt '{}' for current Windows user/machine; file preserved",
