@@ -17,7 +17,7 @@ OUT_DIR="dist"
 STAGE="target/pkg-linux/blm-rs-v${VERSION}-linux-${ARCH}"
 
 echo "==> Building blm-rs v${VERSION} for Linux (${ARCH})..."
-cargo build --release
+cargo build --release --locked
 
 rm -rf "${STAGE}"
 mkdir -p "${STAGE}/blm-data" "${OUT_DIR}"

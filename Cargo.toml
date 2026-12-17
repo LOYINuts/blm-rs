@@ -62,7 +62,7 @@ synchronized LRC & desktop floating lyrics, mini mode, and system tray."""
 authors = ["blm-rs contributors"]
 category = "Music"
 icons = ["assets/icon.png", "assets/icon.ico"]
-before-packaging-command = "cargo build --release --bin blm-rs"
+before-packaging-command = "cargo build --release --locked --bin blm-rs"
 
 [package.metadata.packager.nsis]
 installer-icon = "assets/icon.ico"
