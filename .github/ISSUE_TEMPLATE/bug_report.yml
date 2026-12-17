@@ -1,39 +1,48 @@
-name: Bug Report
-description: Report a reproducible bug in blm-rs
-labels: ["bug"]
+name: Bug 报告
+description: 报告可复现的问题
+labels:
+  - bug
 body:
   - type: textarea
     id: description
     attributes:
-      label: What happened?
-      description: A clear and concise description of the bug.
+      label: 问题描述
+      description: 实际发生了什么？你期望什么？
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: Steps to reproduce
+      label: 复现步骤
       placeholder: |
-        1. Open blm-rs
-        2. ...
+        1. 打开……
+        2. 点击……
+        3. 出现……
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: blm-rs Version
-      placeholder: "e.g. v0.1.0 (Portable or Setup)"
+      label: 应用版本
+      placeholder: v0.1.0
     validations:
       required: true
   - type: dropdown
     id: os
     attributes:
-      label: Operating System
+      label: 操作系统
       options:
-        - Windows 11
-        - Windows 10
-        - Linux (x86_64)
-        - macOS (Apple Silicon)
-        - macOS (Intel)
+        - Windows
+        - Linux
+        - macOS
+        - 其他
     validations:
       required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图
+      description: 请先脱敏，不要附带 Cookie、Token、账号信息或私人路径。
+      render: text
+    validations:
+      required: false
