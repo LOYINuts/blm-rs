@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows:
     name: Build & Test (Windows GNU)
@@ -18,9 +25,9 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
-      - run: cargo build --release
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
 
   linux:
     name: Build & Test (Linux x64)
@@ -36,9 +43,9 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
-      - run: cargo build --release
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
 
   macos:
     name: Build & Test (macOS Apple Silicon)
@@ -50,6 +57,82 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
-      - run: cargo build --release
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+
+  audit:
+    name: Security Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+
+  commit-messages:
+    name: Commit Messages
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate PR title and commit messages
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          pattern = re.compile(
+              r"^(feat|fix|refactor|perf|docs|test|build|ci|chore|style|revert)"
+              r"(\([a-z0-9_-]+\))?!?: [a-z0-9].*$"
+          )
+
+          def valid(subject):
+              return (
+                  len(subject) <= 72
+                  and not subject.endswith(".")
+                  and pattern.match(subject) is not None
+              )
+
+          author = os.environ.get("PR_AUTHOR", "")
+          title = os.environ.get("PR_TITLE", "").strip()
+          errors = []
+
+          if author != "dependabot[bot]" and not valid(title):
+              errors.append(f"PR title: {title!r}")
+
+          log = subprocess.check_output(
+              [
+                  "git",
+                  "log",
+                  "--format=%s",
+                  f"{os.environ['BASE_SHA']}..{os.environ['HEAD_SHA']}",
+              ],
+              text=True,
+          )
+          if author != "dependabot[bot]":
+              for subject in log.splitlines():
+                  subject = subject.strip()
+                  if not subject or subject.startswith(("Merge ", "Revert ")):
+                      continue
+                  if not valid(subject):
+                      errors.append(f"Commit: {subject!r}")
+
+          if errors:
+              print("Invalid Conventional Commit message(s):", file=sys.stderr)
+              for error in errors:
+                  print(f"  - {error}", file=sys.stderr)
+              sys.exit(1)
+
+          print("Commit messages look good.")
+          PY
