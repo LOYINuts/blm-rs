@@ -16,10 +16,10 @@ TARGET="${2:-}"
 ARCH="$(uname -m)"
 if [[ -n "${TARGET}" ]]; then
   ARCH="${TARGET%%-*}"
-  cargo build --release --target "${TARGET}"
+  cargo build --release --locked --target "${TARGET}"
   BIN="target/${TARGET}/release/blm-rs"
 else
-  cargo build --release
+  cargo build --release --locked
   BIN="target/release/blm-rs"
 fi
 
