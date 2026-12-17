@@ -1,6 +1,11 @@
 #!/usr/bin/env sh
 # Pre-commit hook: verify Rust formatting before allowing a commit.
 
+if ! git diff --cached --check; then
+  echo "ERROR: Staged changes contain whitespace errors." >&2
+  exit 1
+fi
+
 if command -v cargo >/dev/null 2>&1; then
   STAGED_RS=$(git diff --cached --name-only --diff-filter=ACMR | grep '\.rs$' || true)
   if [ -n "$STAGED_RS" ]; then
