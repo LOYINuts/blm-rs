@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(windows)]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -34,6 +36,7 @@ pub enum LoadIssueKind {
     /// File could not be parsed or read and was quarantined to `backup_path` when possible.
     Corrupt { backup_path: Option<PathBuf> },
     /// Windows DPAPI credentials could not be decrypted by this PC/user; original file kept intact.
+    #[cfg(windows)]
     AuthDecryptFailed,
 }
 
@@ -222,6 +225,7 @@ pub struct AppStorage {
     /// Slices whose existing on-disk file could not be read at startup; writes are refused for
     /// those slices so defaults cannot overwrite potentially healthy data.
     load_failed: Arc<Mutex<[bool; 4]>>,
+    #[cfg(windows)]
     auth_preserve_checked: Arc<AtomicBool>,
 }
 
@@ -242,6 +246,7 @@ impl AppStorage {
             data_dir,
             write_lock: Arc::new(Mutex::new([0; 4])),
             load_failed: Arc::new(Mutex::new([false; 4])),
+            #[cfg(windows)]
             auth_preserve_checked: Arc::new(AtomicBool::new(false)),
         }
     }

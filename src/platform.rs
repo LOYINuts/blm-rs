@@ -248,6 +248,7 @@ fn normalize_font_name(raw: &str) -> Option<&str> {
 
 /// Filters and deduplicates newline-separated UTF-8 font family names, dropping icon/symbol fonts
 /// and invalid/replacement-character entries.
+#[cfg(any(target_os = "windows", test))]
 #[must_use]
 pub fn parse_font_family_lines(output: &str) -> Vec<String> {
     let mut families = BTreeSet::new();
