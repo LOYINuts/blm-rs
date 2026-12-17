@@ -1,0 +1,9 @@
+/target
+/dist
+/blm-data
+*.log
+.DS_Store
+Thumbs.db
+AGENTS.md
+GEMINI.md
+CLAUDE.md

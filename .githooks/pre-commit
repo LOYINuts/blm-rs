@@ -1,0 +1,12 @@
+#!/usr/bin/env sh
+# Pre-commit hook: verify Rust formatting before allowing a commit.
+
+if command -v cargo >/dev/null 2>&1; then
+  STAGED_RS=$(git diff --cached --name-only --diff-filter=ACMR | grep '\.rs$' || true)
+  if [ -n "$STAGED_RS" ]; then
+    if ! cargo fmt --all -- --check; then
+      echo "ERROR: Unformatted Rust files detected. Run 'cargo fmt --all' and re-stage." >&2
+      exit 1
+    fi
+  fi
+fi

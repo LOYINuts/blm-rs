@@ -1,0 +1,39 @@
+#!/usr/bin/env sh
+# Enforce Conventional Commits 1.0.0 on every local commit.
+
+COMMIT_MSG_FILE="$1"
+FIRST_LINE=$(grep -v '^#' "$COMMIT_MSG_FILE" | head -n 1 | tr -d '\r')
+
+# Allow auto-generated merge and revert commits
+case "$FIRST_LINE" in
+  "Merge "*|"Revert "*)
+    exit 0
+    ;;
+esac
+
+PATTERN='^(feat|fix|refactor|perf|docs|test|build|ci|chore|style|revert)(\([a-z0-9_-]+\))?!?: [a-z0-9].*$'
+
+if ! printf '%s\n' "$FIRST_LINE" | grep -Eq "$PATTERN"; then
+  echo "ERROR: Invalid commit message header:" >&2
+  echo "  $FIRST_LINE" >&2
+  echo "" >&2
+  echo "Expected Conventional Commits format:" >&2
+  echo "  <type>(<scope>): <imperative lowercase summary>" >&2
+  echo "Allowed types: feat, fix, refactor, perf, docs, test, build, ci, chore, style, revert" >&2
+  echo "Example: feat(audio): prioritize Hi-Res FLAC streams" >&2
+  exit 1
+fi
+
+if [ "${#FIRST_LINE}" -gt 72 ]; then
+  echo "ERROR: Commit message header exceeds 72 characters (${#FIRST_LINE} chars):" >&2
+  echo "  $FIRST_LINE" >&2
+  exit 1
+fi
+
+case "$FIRST_LINE" in
+  *.)
+    echo "ERROR: Commit message header must not end with a period:" >&2
+    echo "  $FIRST_LINE" >&2
+    exit 1
+    ;;
+esac

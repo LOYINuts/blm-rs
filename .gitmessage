@@ -1,0 +1,23 @@
+# <type>(<scope>): <imperative lowercase summary, <= 72 chars, no period>
+#
+# Types:
+#   feat     - New user-facing feature
+#   fix      - Bug fix
+#   refactor - Code restructuring without behavior change
+#   perf     - Performance improvement
+#   docs     - Documentation only
+#   test     - Adding or updating tests
+#   build    - Build system, Cargo config, or packaging scripts
+#   ci       - GitHub Actions / CI configuration
+#   chore    - Maintenance tasks, hooks, release prep
+#   style    - Formatting-only changes
+#   revert   - Revert a previous commit
+#
+# Scopes (optional):
+#   ui, audio, bili, lyrics, storage, i18n, platform, packaging, ci, docs, deps
+#
+# Example:
+#   feat(audio): prioritize Hi-Res FLAC streams when available
+#
+# Body (optional): explain WHY this change is needed.
+# Footer (optional): Closes #123 / BREAKING CHANGE: ...

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=blm-rs
+GenericName=Bilibili Music Player
+Comment=Lightweight portable native Bilibili Music client built with Rust and CPUI
+Exec=blm-rs
+Icon=blm-rs
+Terminal=false
+Categories=AudioVideo;Audio;Music;Player;
+Keywords=bilibili;music;audio;player;rust;
+StartupWMClass=io.blmrs.blm-rs
