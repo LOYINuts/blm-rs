@@ -337,6 +337,7 @@ impl BlmApp {
                                             .small()
                                             .icon(IconName::Refresh)
                                             .loading(pl_syncing)
+                                            .disabled(syncing)
                                             .clicked()
                                         {
                                             pull_bili_pl_id = Some(pl.id.clone());
@@ -348,6 +349,7 @@ impl BlmApp {
                                                 .small()
                                                 .icon(IconName::Upload)
                                                 .loading(pl_syncing)
+                                                .disabled(syncing)
                                                 .clicked()
                                         {
                                             push_bili_pl_id = Some((pl.id.clone(), fid));
@@ -369,6 +371,7 @@ impl BlmApp {
                                         .small()
                                         .icon(IconName::Upload)
                                         .loading(pl_syncing)
+                                        .disabled(syncing)
                                         .clicked()
                                     {
                                         open_export_bili = Some((pl.id.clone(), pl.name.clone()));
@@ -378,6 +381,7 @@ impl BlmApp {
                                         .outline()
                                         .small()
                                         .icon(IconName::Edit)
+                                        .disabled(syncing)
                                         .clicked()
                                     {
                                         rename_target = Some((pl.id.clone(), pl.name.clone()));
@@ -387,6 +391,7 @@ impl BlmApp {
                                         .ghost()
                                         .small()
                                         .icon(IconName::Trash)
+                                        .disabled(syncing)
                                         .clicked()
                                     {
                                         request_delete = Some((pl.id.clone(), pl.name.clone()));
@@ -520,6 +525,7 @@ impl BlmApp {
 
     pub(super) fn render_bili_favs_page(&mut self, ui: &mut Ui<'_>) {
         let is_signed_in = self.state.user.is_some();
+        let viewing_own = self.state.is_viewing_own_fav_folders();
         let folders_empty = self.state.bili_fav_folders.is_empty();
         let tracks_len = self.state.bili_fav_tracks.len();
         let selected_fid = self.state.selected_fav_folder_id;
@@ -534,6 +540,7 @@ impl BlmApp {
         let mut open_import_fav = false;
         let mut start_login = false;
         let mut refresh_favs = false;
+        let mut back_to_own_favs = false;
         let mut select_folder: Option<u64> = None;
         let mut play_folder = false;
         let mut save_local: Option<u64> = None;
@@ -547,6 +554,17 @@ impl BlmApp {
                 Some(t!("bili-favs-subtitle")),
                 |ui| {
                     ui.row().gap(8).children(|ui| {
+                        if !viewing_own
+                            && is_signed_in
+                            && ui
+                                .button(t!("bili-favs-my-folders"))
+                                .outline()
+                                .small()
+                                .icon(IconName::Folder)
+                                .clicked()
+                        {
+                            back_to_own_favs = true;
+                        }
                         if !(folders_empty && tracks_len == 0) {
                             if ui
                                 .button(t!("playlists-bili-import-btn"))
@@ -586,7 +604,12 @@ impl BlmApp {
 
             if folders_empty && tracks_len == 0 {
                 if folders_loading {
-                    loading_spinner(ui, t!("bili-favs-loading-folders"));
+                    let label = if viewing_own {
+                        t!("bili-favs-loading-own-folders")
+                    } else {
+                        t!("bili-favs-loading-folders")
+                    };
+                    loading_spinner(ui, label);
                 } else {
                     ui.card().fill().children(|ui| {
                         ui.empty(t!("bili-favs-empty-title"))
@@ -713,6 +736,9 @@ impl BlmApp {
         }
         if refresh_favs {
             self.state.refresh_bili_favs();
+        }
+        if back_to_own_favs {
+            self.state.load_bili_fav_folders();
         }
         if let Some(fid) = select_folder {
             self.state.load_bili_fav_tracks(fid, 1);

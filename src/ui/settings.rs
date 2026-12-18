@@ -240,6 +240,33 @@ impl BlmApp {
                             ui.text(t!("settings-about-title")).font_semibold();
                         });
                         ui.text(t!("settings-about-desc")).text_sm().muted();
+                        ui.text(t!("settings-about-copyright")).text_sm().muted();
+                        ui.text(t!("settings-about-license")).text_sm().muted();
+                        ui.text(t!("settings-about-disclaimer")).text_sm().muted();
+                        ui.text(t!("settings-about-privacy")).text_sm().muted();
+                        ui.flow().gap(8).children(|ui| {
+                            if ui
+                                .button(t!("settings-about-source-btn"))
+                                .outline()
+                                .small()
+                                .icon(IconName::Link)
+                                .clicked()
+                            {
+                                self.state
+                                    .open_external_url("https://github.com/LOYINuts/blm-rs");
+                            }
+                            if ui
+                                .button(t!("settings-about-license-btn"))
+                                .ghost()
+                                .small()
+                                .icon(IconName::Info)
+                                .clicked()
+                            {
+                                self.state.open_external_url(
+                                    "https://github.com/LOYINuts/blm-rs/blob/main/LICENSE",
+                                );
+                            }
+                        });
                     });
                 });
         });

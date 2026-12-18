@@ -27,7 +27,8 @@ cp target/release/blm-rs "${STAGE}/blm-rs"
 chmod +x "${STAGE}/blm-rs"
 cp assets/icon.png "${STAGE}/blm-rs.png"
 cp packaging/linux/blm-rs.desktop "${STAGE}/blm-rs.desktop"
-cp README.md LICENSE "${STAGE}/"
+cp README.md LICENSE THIRD-PARTY-NOTICES.md "${STAGE}/"
+cp -R licenses "${STAGE}/licenses"
 
 # Optional user-local desktop launcher installer (keeps blm-data portable beside binary)
 cat > "${STAGE}/install-launcher.sh" <<'EOF'

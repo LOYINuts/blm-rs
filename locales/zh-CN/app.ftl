@@ -1,6 +1,6 @@
 # blm-rs 简体中文 Fluent 本地化文件
 
-app-subtitle = Bilibili Music
+app-subtitle = 非官方 B 站音乐客户端
 app-title = blm-rs
 
 ## 侧边栏导航
@@ -43,7 +43,7 @@ repeat-shuffle = 随机播放
 repeat-sequential = 顺序播放
 
 ## 均衡器预设
-eq-preset-0 = 默认 Flat
+eq-preset-0 = 平直（Flat）
 eq-preset-1 = 低音增强
 eq-preset-2 = 人声清晰
 eq-preset-3 = ACG 动漫
@@ -211,6 +211,8 @@ bili-favs-signin-private = 登录同步私密收藏夹
 bili-favs-refresh = 刷新
 bili-favs-fetch-btn = 解析 / 导入
 bili-favs-loading-folders = 正在加载公开收藏夹列表...
+bili-favs-loading-own-folders = 正在加载你的收藏夹列表...
+bili-favs-my-folders = 我的收藏夹
 bili-favs-empty-title = 尚未加载收藏夹
 bili-favs-empty-hint = 可免登录导入任意公开收藏夹，或登录同步私密收藏夹。
 bili-favs-play-folder = 播放当前收藏夹
@@ -286,7 +288,13 @@ settings-download-dir-open = 打开下载目录
 settings-download-dialog-title = 选择音乐下载目录
 settings-shortcuts-title = 快捷键
 settings-about-title = 关于 blm-rs
-settings-about-desc = Bilibili 音乐桌面客户端（GPL-3.0-only）
+settings-about-desc = 非官方 B 站音乐桌面客户端（GPL-3.0-only）
+settings-about-copyright = 版权所有 (C) 2026 blm-rs 贡献者
+settings-about-license = 依据 GNU 通用公共许可证第 3 版（仅限 v3）授权，不提供任何担保。
+settings-about-disclaimer = 本软件为第三方非官方客户端，与哔哩哔哩官方无关联或授权关系；相关名称与标识归其权利人所有。
+settings-about-privacy = 无遥测。Windows 上 Cookie 使用 DPAPI 加密；macOS 使用系统钥匙串（Keychain），Linux 使用 Secret Service，不可用时回退到 0600 权限的私密文件。歌词检索会向 LRCLIB 与网易云音乐发送曲名/歌手查询。
+settings-about-source-btn = 源代码
+settings-about-license-btn = 查看许可证
 
 ## 快捷键说明与无障碍标签
 shortcut-play-pause = 播放 / 暂停
@@ -313,7 +321,7 @@ dialog-login-title = 登录 Bilibili 账号
 dialog-login-tab-qr = 扫码登录（推荐）
 dialog-login-tab-cookie = 高级：Cookie 导入
 dialog-login-qr-tip = 打开手机哔哩哔哩 App 扫一扫即可登录，无需复制 Cookie
-dialog-login-qr-oauth-note = B 站未向第三方桌面客户端开放 OAuth 授权，扫码即官方登录方式；密码不会经过 blm-rs。
+dialog-login-qr-oauth-note = B 站未向第三方桌面客户端开放 OAuth 授权；扫码登录调用的是 B 站网页端登录流程，密码不会经过 blm-rs。
 dialog-login-refresh-qr = 刷新二维码
 dialog-login-cookie-heading = 自动识别 cURL、Cookie 请求头、JSON 导出或纯 SESSDATA：
 dialog-login-cookie-steps =
@@ -400,14 +408,17 @@ toast-imported-playlists = 成功导入 { $count } 个本地歌单
 toast-corrupt-backup = 数据文件 { $file } 已损坏，原文件已备份为 { $backup }
 toast-corrupt-unbacked = 数据文件 { $file } 已损坏且无法备份，已加载默认值
 toast-auth-decrypt-failed = 当前设备或系统账户无法解密 { $file } 中的登录凭据，请重新扫码登录（原文件已保留）
+toast-auth-keyring-unavailable = 系统钥匙串不可用，登录凭据将保存在仅当前用户可读的私密文件中
+toast-auth-keyring-corrupt = 系统钥匙串中的登录凭据无法读取，请重新登录
 toast-logged-out = 已退出 Bilibili 账号
 toast-login-success = Bilibili 账号登录成功！
 toast-cookie-login-success = Cookie 登录成功，欢迎 { $name }！
 toast-history-cleared = 已清空播放历史
 toast-queue-cleared = 已清空播放队列
-toast-cache-cleared = 已清理全部封面缓存
+toast-cache-cleared = 已清理封面、流媒体元数据与歌词缓存
 toast-fav-imported = 已导入公开收藏夹「{ $title }」（{ $count } 首）
 toast-fav-importing = 正在导入公开收藏夹 { $id }...
+toast-fav-importing-own = 正在导入你的收藏夹 { $id }...
 toast-fav-loading-uid = 正在加载 UID { $mid } 的公开收藏夹...
 toast-fav-invalid-input = 无法识别链接或 ID：请粘贴 B 站收藏夹链接 / fid / ml号 / space 主页链接
 toast-bili-sync-need-login = 歌单关联的 B 站收藏夹需要登录后才能同步变更

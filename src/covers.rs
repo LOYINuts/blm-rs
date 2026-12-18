@@ -1,4 +1,4 @@
-//! Asynchronous cover art loader with RAM LRU and SQLite L2 cache.
+//! Asynchronous cover art loader with RAM LRU and SQLite L2 cache (oldest-created FIFO eviction).
 
 use anyhow::{Result, bail};
 use cpui::Bitmap;
@@ -28,7 +28,8 @@ const MAX_PENDING_COVER_FETCHES: usize = 48;
 const COVER_MAX_DECODE_DIMENSION: u32 = 4096;
 const COVER_MAX_DECODE_ALLOC: u64 = 64 * 1024 * 1024;
 const COVER_WAKE_BATCH_MS: u64 = 24;
-/// Automatic LRU cap for SQLite cover thumbnail database (`blm-data/cache/covers.db`).
+/// Automatic size cap for the SQLite cover thumbnail database (`blm-data/cache/covers.db`);
+/// oldest-created rows are evicted first.
 const COVER_DB_MAX_BYTES: u64 = 64 * 1024 * 1024;
 const COVER_DB_PRUNE_TARGET_BYTES: u64 = 56 * 1024 * 1024;
 
@@ -360,7 +361,7 @@ impl CoverTier {
 
 /// Two-tier cover thumbnail cache:
 /// - **L1 (RAM)**: 128-entry `160×160` decoded `Bitmap` LRU (~13 MB max RAM) for 0 ms UI rendering.
-/// - **L2 (SQLite)**: Single-file `blm-data/cache/covers.db` (64 MB auto-LRU, read-only on hit).
+/// - **L2 (SQLite)**: Single-file `blm-data/cache/covers.db` (64 MB cap with oldest-created FIFO eviction, read-only on hit).
 #[derive(Clone)]
 pub struct CoverCache {
     bili: BiliClient,
@@ -441,10 +442,10 @@ impl CoverCache {
         if self.thumb_tier.is_recently_failed(url) || self.thumb_tier.is_inflight(url) {
             return None;
         }
+        let pending_guard = try_acquire_pending(&self.pending_fetches)?;
         if !is_allowed_cover_url(url) {
             return None;
         }
-        let pending_guard = try_acquire_pending(&self.pending_fetches)?;
         if self.thumb_tier.claim_inflight(url) {
             let url_owned = url.to_string();
             let cache = self.clone();
@@ -478,9 +479,6 @@ impl CoverCache {
         if self.hd_tier.is_inflight(url) {
             return None;
         }
-        if !is_allowed_cover_url(url) {
-            return None;
-        }
         if self.hd_tier.is_recently_failed(url) {
             return self.thumb_tier.peek(url);
         }
@@ -488,6 +486,9 @@ impl CoverCache {
         let Some(pending_guard) = try_acquire_pending(&self.pending_fetches) else {
             return self.thumb_tier.peek(url);
         };
+        if !is_allowed_cover_url(url) {
+            return None;
+        }
         if self.hd_tier.claim_inflight(url) {
             let url_owned = url.to_string();
             let bili = self.bili.clone();

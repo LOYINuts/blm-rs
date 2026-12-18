@@ -54,7 +54,7 @@ CPUI windowing and widgets live in `src/ui/` and `src/main.rs`, with `Bitmap` in
 
 - **Audio streaming (0 disk cache)**: Official `upos-*` CDNs are prioritized over PCDN mirrors. Tracks ≤ 20 MB stream over a single continuous HTTP GET starting playback after 48 KB; streams > 20 MB (and Hi-Res FLAC) use a 2 MB (`8 × 256 KB`) HTTP Range sliding window with 2-chunk read-ahead.
 - **Downloads**: Explicit user downloads are cancellable and stream to a unique `.part.<pid>.<seq>` file before an atomic commit into the downloads directory (stale parts are pruned at startup). Records persist in `library.json`; playback prefers the local decode path when a matching downloaded file is available (backfilling resolved `cid`/duration metadata) and falls back to streaming if the file is missing or unreadable. The Downloads page supports play/play-all, reveal in folder, and confirmed file deletion, stopping active playback before removal on Windows.
-- **Cover cache**: 40-entry (`160×160`, ~4 MB) RAM L1 + 64 MB single-file SQLite L2 (`cache/covers.db`, read before acquiring network permits), plus an 8-entry HD RAM cache (`@640w.webp`) for hero views.
+- **Cover cache**: 128-entry (`160×160`, ~13 MB) RAM L1 + 64 MB single-file SQLite L2 (`cache/covers.db`, oldest-created FIFO eviction, read before acquiring network permits), plus a 16-entry HD RAM cache (`@640w.webp`) for hero views.
 - **Persistence**: Installed builds write to the OS standard data dir (`%LOCALAPPDATA%\blm-rs` on Windows, `~/Library/Application Support/blm-rs` on macOS, `~/.local/share/blm-rs` on Linux). Portable builds (when `blm-data/` already exists or `.portable`/`portable` is present beside the binary — beside `.app` on macOS — and the target directory is writable) store everything in `blm-data/`, falling back to the OS data dir otherwise.
 
 ```text
@@ -62,7 +62,7 @@ CPUI windowing and widgets live in `src/ui/` and `src/main.rs`, with `Bitmap` in
 ├── settings.json       # UI preferences, font/scale, quality, EQ, download path
 ├── library.json        # Favorites, playlists (including linked Bili folder IDs), and download records
 ├── history.json        # Playback history (batched flush)
-├── auth.json           # Bilibili cookies (DPAPI-encrypted on Windows, 0600 on Unix)
+├── auth.json           # Fallback Bilibili cookies (DPAPI-encrypted on Windows; macOS Keychain / Linux Secret Service normally store credentials outside this file; private 0600 fallback)
 ├── auth.json.corrupt-* # Quarantined unreadable auth backups (removed on next auth save/clear)
 ├── auth.json.undecryptable-* # Backups made before overwriting undecryptable DPAPI auth (removed on successful load/sign-out)
 ├── cache/

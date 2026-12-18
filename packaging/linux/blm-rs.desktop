@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=blm-rs
-GenericName=Bilibili Music Player
-Comment=Lightweight portable native Bilibili Music client built with Rust and CPUI
+GenericName=Music Player
+Comment=Unofficial lightweight portable Bilibili music client built with Rust and CPUI
 Exec=blm-rs
 Icon=blm-rs
 Terminal=false

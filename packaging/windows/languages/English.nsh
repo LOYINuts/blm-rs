@@ -1,4 +1,5 @@
-﻿LangString addOrReinstall ${LANG_ENGLISH} "Reinstall ${PRODUCTNAME} (repair)"
+﻿; Adapted from the cargo-packager NSIS language file (Apache-2.0 OR MIT).
+LangString addOrReinstall ${LANG_ENGLISH} "Reinstall ${PRODUCTNAME} (repair)"
 LangString alreadyInstalled ${LANG_ENGLISH} "Already Installed"
 LangString alreadyInstalledLong ${LANG_ENGLISH} "Version ${VERSION} of ${PRODUCTNAME} is already installed. Choose an option below, then click Next."
 LangString appRunning ${LANG_ENGLISH} "${PRODUCTNAME} is currently running. Please close it, then try again."

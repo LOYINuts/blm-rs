@@ -1,6 +1,6 @@
 # blm-rs English (US) Fluent translations — source locale
 
-app-subtitle = Bilibili Music
+app-subtitle = Unofficial Bilibili music client
 app-title = blm-rs
 
 ## Sidebar navigation
@@ -220,6 +220,8 @@ bili-favs-signin-private = Sign In for Private
 bili-favs-refresh = Refresh
 bili-favs-fetch-btn = Fetch / Import
 bili-favs-loading-folders = Loading public favorite folders...
+bili-favs-loading-own-folders = Loading your favorite folders...
+bili-favs-my-folders = My Favorites
 bili-favs-empty-title = No Favorite Folders Loaded
 bili-favs-empty-hint = Import any public Bilibili folder without login, or sign in for private folders.
 bili-favs-play-folder = Play Folder
@@ -298,7 +300,13 @@ settings-download-dir-open = Open Downloads
 settings-download-dialog-title = Choose Music Download Folder
 settings-shortcuts-title = Keyboard Shortcuts
 settings-about-title = About blm-rs
-settings-about-desc = Bilibili Music Desktop Client (GPL-3.0-only)
+settings-about-desc = Unofficial Bilibili Music desktop client (GPL-3.0-only)
+settings-about-copyright = Copyright (C) 2026 blm-rs contributors
+settings-about-license = Licensed under the GNU General Public License v3.0 only, with ABSOLUTELY NO WARRANTY.
+settings-about-disclaimer = Unofficial third-party client; not affiliated with or endorsed by Bilibili. Bilibili and its logo are trademarks of their owner.
+settings-about-privacy = No telemetry. Cookies are encrypted with Windows DPAPI on Windows, or stored in the system keyring on macOS (Keychain) and Linux (Secret Service), with a 0600 private-file fallback when unavailable; lyrics queries are sent to LRCLIB and NetEase.
+settings-about-source-btn = Source Code
+settings-about-license-btn = View License
 
 ## Shortcut descriptions & accessibility labels
 shortcut-play-pause = Play / Pause
@@ -325,7 +333,7 @@ dialog-login-title = Sign In to Bilibili
 dialog-login-tab-qr = QR Code (Recommended)
 dialog-login-tab-cookie = Advanced: Cookie
 dialog-login-qr-tip = Scan with the Bilibili mobile app — no Cookie needed
-dialog-login-qr-oauth-note = Bilibili does not offer OAuth to third-party desktop apps; QR scan is the official sign-in, and your password never passes through blm-rs.
+dialog-login-qr-oauth-note = Bilibili does not offer OAuth to third-party desktop apps; QR scan uses Bilibili's web sign-in endpoint, and your password never passes through blm-rs.
 dialog-login-refresh-qr = Refresh QR
 dialog-login-cookie-heading = Paste browser session info (Cookie, cURL, JSON, or bare SESSDATA):
 dialog-login-cookie-steps =
@@ -436,17 +444,20 @@ toast-imported-playlists = Imported { $count ->
 toast-corrupt-backup = Data file { $file } was corrupt; original backed up to { $backup }
 toast-corrupt-unbacked = Data file { $file } was corrupt and could not be backed up; defaults loaded
 toast-auth-decrypt-failed = Could not decrypt saved credentials in { $file } on this PC or Windows account; please sign in again (original file preserved)
+toast-auth-keyring-unavailable = System keyring is unavailable; saved sign-in credentials remain in a private file readable only by your user
+toast-auth-keyring-corrupt = Saved sign-in credentials in the system keyring could not be read; please sign in again
 toast-logged-out = Signed out of Bilibili
 toast-login-success = Signed in to Bilibili!
 toast-cookie-login-success = Signed in via Cookie — welcome { $name }!
 toast-history-cleared = Playback history cleared
 toast-queue-cleared = Play queue cleared
-toast-cache-cleared = Cleared all cover caches
+toast-cache-cleared = Cleared cover, stream metadata, and lyric caches
 toast-fav-imported = Imported public folder "{ $title }" ({ $count ->
     [one] { $count } track
    *[other] { $count } tracks
 })
 toast-fav-importing = Importing public folder { $id }...
+toast-fav-importing-own = Importing your favorite folder { $id }...
 toast-fav-loading-uid = Loading public folders for UID { $mid }...
 toast-fav-invalid-input = Unrecognized URL or ID: paste a Bilibili folder URL, fid, mlID, or space URL
 toast-bili-sync-need-login = Sign in to Bilibili to sync edits to this linked folder
