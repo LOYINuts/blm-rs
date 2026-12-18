@@ -101,8 +101,8 @@ impl CoverDb {
         let conn = Connection::open(path)?;
         conn.execute_batch(
             "PRAGMA busy_timeout = 2000;
-             PRAGMA journal_mode = DELETE;
-             PRAGMA synchronous = NORMAL;
+             PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = OFF;
              PRAGMA auto_vacuum = INCREMENTAL;
              PRAGMA cache_size = -1024;
              PRAGMA temp_store = MEMORY;
@@ -283,6 +283,12 @@ impl CoverTier {
         is_recently_failed(&self.failed, url)
     }
 
+    fn is_inflight(&self, url: &str) -> bool {
+        self.inflight
+            .lock()
+            .is_ok_and(|inflight| inflight.contains(url))
+    }
+
     fn claim_inflight(&self, url: &str) -> bool {
         self.inflight.lock().is_ok_and(|mut inflight| {
             if inflight.contains(url) {
@@ -432,7 +438,10 @@ impl CoverCache {
         if let Some(bmp) = self.thumb_tier.peek(url) {
             return Some(bmp);
         }
-        if !is_allowed_cover_url(url) || self.thumb_tier.is_recently_failed(url) {
+        if self.thumb_tier.is_recently_failed(url) || self.thumb_tier.is_inflight(url) {
+            return None;
+        }
+        if !is_allowed_cover_url(url) {
             return None;
         }
         let pending_guard = try_acquire_pending(&self.pending_fetches)?;
@@ -465,6 +474,9 @@ impl CoverCache {
         }
         if let Some(bmp) = self.hd_tier.peek(url) {
             return Some(bmp);
+        }
+        if self.hd_tier.is_inflight(url) {
+            return None;
         }
         if !is_allowed_cover_url(url) {
             return None;
