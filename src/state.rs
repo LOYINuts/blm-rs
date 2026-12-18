@@ -99,6 +99,7 @@ pub enum AsyncEvent {
         auto_play_index: Option<usize>,
         result: Result<VideoDetail, String>,
     },
+    CacheCleared,
     AudioReady {
         request_id: u64,
         track: Track,
@@ -252,11 +253,15 @@ pub struct AppState {
     pub search_page: u32,
     pub search_has_more: bool,
     pub search_loading: bool,
+    pub search_error: Option<String>,
+    pub cache_clearing: bool,
     search_request_id: u64,
 
     pub selected_video: Option<VideoDetail>,
     pub selected_video_tracks: Vec<Track>,
     pub video_loading: bool,
+    pub video_error: Option<String>,
+    pub video_retry_input: Option<VideoInput>,
     video_request_id: u64,
 
     pub user: Option<BiliUser>,
@@ -578,19 +583,28 @@ async fn run_auto_lyrics_task(
 
     let mut doc = None;
     let mut plain_fallback = None;
+    let mut resolve_error: Option<String> = None;
     for cand in candidates.iter().take(5) {
-        if let Ok(loaded) = resolve_candidate_lyrics(http, cand).await {
-            if loaded.synced {
-                doc = Some(loaded);
-                break;
+        match resolve_candidate_lyrics(http, cand).await {
+            Ok(loaded) => {
+                if loaded.synced {
+                    doc = Some(loaded);
+                    break;
+                }
+                if plain_fallback.is_none() {
+                    plain_fallback = Some(loaded);
+                }
             }
-            if plain_fallback.is_none() {
-                plain_fallback = Some(loaded);
+            Err(err) => {
+                resolve_error.get_or_insert_with(|| err.to_string());
             }
         }
     }
     if doc.is_none() {
         doc = plain_fallback;
+    }
+    if last_error.is_none() {
+        last_error = resolve_error;
     }
 
     tx.send(AsyncEvent::LyricsAutoLoaded {
@@ -790,10 +804,14 @@ impl AppState {
             search_page: 1,
             search_has_more: false,
             search_loading: false,
+            search_error: None,
+            cache_clearing: false,
             search_request_id: 0,
             selected_video: None,
             selected_video_tracks: Vec::new(),
             video_loading: false,
+            video_error: None,
+            video_retry_input: None,
             video_request_id: 0,
             user: None,
             bili_fav_folders: Vec::new(),
@@ -949,19 +967,22 @@ impl AppState {
     }
 
     pub fn clear_cache_async(&mut self) {
+        if self.cache_clearing {
+            return;
+        }
+        self.cache_clearing = true;
         self.covers.clear_memory();
         self.stream_meta.clear();
         self.lyric_cache.clear();
         self.lyric_cache_order.clear();
         let storage = self.storage.clone();
         let covers = self.covers.clone();
-        let wake = Arc::clone(&self.wake);
+        let tx = self.evt_tx.clone();
         self.rt.spawn_blocking(move || {
             storage.cleanup_legacy_caches();
             covers.clear_disk_blocking();
-            notify_wake(&wake);
+            tx.send(AsyncEvent::CacheCleared);
         });
-        self.set_toast(t!("toast-cache-cleared").to_string());
     }
 
     pub fn open_data_dir(&self) {
@@ -1255,12 +1276,14 @@ impl AppState {
         self.search_query = query.clone();
         self.search_page = 1;
         self.search_has_more = false;
+        self.search_results.clear();
         self.run_search(query, 1);
     }
 
     pub fn run_search(&mut self, query: String, page: u32) {
         self.search_request_id = self.search_request_id.wrapping_add(1);
         let req_id = self.search_request_id;
+        self.search_error = None;
         self.search_loading = true;
         let bili = self.bili.clone();
         let tx = self.evt_tx.clone();
@@ -1282,6 +1305,8 @@ impl AppState {
         self.video_request_id = self.video_request_id.wrapping_add(1);
         let req_id = self.video_request_id;
         self.video_loading = true;
+        self.video_error = None;
+        self.video_retry_input = Some(input.clone());
         // Never leave the previously opened video visible if loading the new one fails.
         self.selected_video = None;
         self.selected_video_tracks.clear();
@@ -3111,7 +3136,13 @@ impl AppState {
                                     self.search_results = items;
                                 }
                             }
-                            Err(err) => self.set_toast(err),
+                            Err(err) => {
+                                if page == 1 {
+                                    self.search_results.clear();
+                                    self.search_error = Some(err.clone());
+                                }
+                                self.set_toast(err);
+                            }
                         }
                     }
                 }
@@ -3124,6 +3155,7 @@ impl AppState {
                         self.video_loading = false;
                         match result {
                             Ok(detail) => {
+                                self.video_error = None;
                                 let tracks = detail.to_tracks();
                                 self.selected_video_tracks = tracks;
                                 self.selected_video = Some(detail);
@@ -3132,9 +3164,16 @@ impl AppState {
                                     self.play_queue(queue_tracks, idx);
                                 }
                             }
-                            Err(err) => self.set_toast(err),
+                            Err(err) => {
+                                self.video_error = Some(err.clone());
+                                self.set_toast(err);
+                            }
                         }
                     }
+                }
+                AsyncEvent::CacheCleared => {
+                    self.cache_clearing = false;
+                    self.set_toast(t!("toast-cache-cleared").to_string());
                 }
                 AsyncEvent::AudioReady {
                     request_id,
@@ -3455,11 +3494,13 @@ impl AppState {
                     playlist_id,
                     result,
                 } => {
-                    self.fav_syncing = false;
-                    self.fav_syncing_playlist = None;
-                    if auth_epoch != self.auth_epoch {
+                    if auth_epoch != self.auth_epoch
+                        || self.fav_syncing_playlist.as_deref() != Some(playlist_id.as_str())
+                    {
                         continue;
                     }
+                    self.fav_syncing = false;
+                    self.fav_syncing_playlist = None;
                     match result {
                         Ok((_, tracks)) => {
                             if let Some(pl) = Arc::make_mut(&mut self.persisted.playlists)
@@ -3501,11 +3542,13 @@ impl AppState {
                     link_after,
                     result,
                 } => {
-                    self.fav_syncing = false;
-                    self.fav_syncing_playlist = None;
-                    if auth_epoch != self.auth_epoch {
+                    if auth_epoch != self.auth_epoch
+                        || self.fav_syncing_playlist.as_deref() != Some(playlist_id.as_str())
+                    {
                         continue;
                     }
+                    self.fav_syncing = false;
+                    self.fav_syncing_playlist = None;
                     match result {
                         Ok((folder, synced, failed)) => {
                             let should_link = link_after && (synced > 0 || failed == 0);

@@ -79,6 +79,8 @@ const FULL_DIALOG_IDS: &[&str] = &[
     "add_to_playlist",
     "lyric_match",
     "clear_history",
+    "clear_queue",
+    "logout_confirm",
     "unlink_bili_playlist",
 ];
 
@@ -133,6 +135,8 @@ pub struct BlmApp {
     pub(super) delete_playlist_target: Option<(String, String)>,
     pub(super) delete_download_target: Option<(String, String)>,
     pub(super) clear_history_confirm_open: bool,
+    pub(super) clear_queue_confirm_open: bool,
+    pub(super) logout_confirm_open: bool,
     pub(super) unlink_playlist_target: Option<(String, String)>,
     pub(super) import_fav_open: bool,
     pub(super) import_fav_err: String,
@@ -267,6 +271,8 @@ impl BlmApp {
             delete_playlist_target: None,
             delete_download_target: None,
             clear_history_confirm_open: false,
+            clear_queue_confirm_open: false,
+            logout_confirm_open: false,
             unlink_playlist_target: None,
             import_fav_open: false,
             import_fav_err: String::new(),
@@ -485,6 +491,8 @@ impl BlmApp {
             || self.delete_playlist_target.is_some()
             || self.delete_download_target.is_some()
             || self.clear_history_confirm_open
+            || self.clear_queue_confirm_open
+            || self.logout_confirm_open
             || self.unlink_playlist_target.is_some()
             || self.import_fav_open
             || self.export_bili_playlist.is_some()
@@ -508,6 +516,8 @@ impl BlmApp {
             self.delete_playlist_target = None;
             self.delete_download_target = None;
             self.clear_history_confirm_open = false;
+            self.clear_queue_confirm_open = false;
+            self.logout_confirm_open = false;
             self.unlink_playlist_target = None;
             self.import_fav_open = false;
             self.import_fav_err.clear();
@@ -763,7 +773,8 @@ impl BlmApp {
             });
 
         if do_logout {
-            self.state.logout();
+            self.logout_confirm_open = true;
+            ui.open_dialog("logout_confirm");
         }
         if do_login {
             self.state.start_qr_login();

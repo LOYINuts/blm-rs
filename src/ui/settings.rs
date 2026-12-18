@@ -506,6 +506,8 @@ impl BlmApp {
                     .outline()
                     .small()
                     .icon(IconName::Trash)
+                    .loading(self.state.cache_clearing)
+                    .disabled(self.state.cache_clearing)
                     .clicked()
                 {
                     self.state.clear_cache_async();

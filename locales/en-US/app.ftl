@@ -587,3 +587,15 @@ err-lyric-netease-code = NetEase returned error code { $code }
 err-playlist-write = Failed to write exported playlist file
 err-playlist-read = Failed to read playlist file
 err-playlist-parse = Failed to parse playlist JSON file
+
+## Review Follow-ups
+common-unmute = Unmute
+common-retry = Retry
+search-error-title = Search Failed
+search-error-desc = Check your network connection and try again.
+video-error-title = Failed to Load Video
+video-error-desc = Check your network connection and try again.
+dialog-clear-queue-title = Clear Queue?
+dialog-clear-queue-desc = Remove all { $count } tracks from the queue? This cannot be undone.
+dialog-logout-title = Sign Out?
+dialog-logout-desc = Sign out of "{ $name }" and clear account-scoped data?

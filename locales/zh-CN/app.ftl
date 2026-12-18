@@ -539,3 +539,15 @@ err-lyric-netease-code = 网易云返回错误码 { $code }
 err-playlist-write = 写入导出文件失败
 err-playlist-read = 读取歌单文件失败
 err-playlist-parse = 解析歌单 JSON 格式失败
+
+## 审查改进
+common-unmute = 取消静音
+common-retry = 重试
+search-error-title = 搜索失败
+search-error-desc = 请检查网络连接后重试。
+video-error-title = 视频加载失败
+video-error-desc = 请检查网络连接后重试。
+dialog-clear-queue-title = 清空播放队列？
+dialog-clear-queue-desc = 确定移出队列中的全部 { $count } 首曲目？此操作不可撤销。
+dialog-logout-title = 退出登录？
+dialog-logout-desc = 确定退出账号「{ $name }」并清空账号相关数据？

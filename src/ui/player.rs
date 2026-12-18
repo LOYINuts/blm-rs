@@ -170,13 +170,23 @@ impl BlmApp {
         } else {
             IconName::VolumeHigh
         };
-        ui.button(t!("common-mute"))
-            .ghost()
-            .small()
-            .icon(vol_icon)
-            .icon_only()
-            .tooltip(t!("common-mute"))
-            .action(AppAction::ToggleMute);
+        if vol <= 0.001 {
+            ui.button(t!("common-unmute"))
+                .ghost()
+                .small()
+                .icon(vol_icon)
+                .icon_only()
+                .tooltip(t!("common-unmute"))
+                .action(AppAction::ToggleMute);
+        } else {
+            ui.button(t!("common-mute"))
+                .ghost()
+                .small()
+                .icon(vol_icon)
+                .icon_only()
+                .tooltip(t!("common-mute"))
+                .action(AppAction::ToggleMute);
+        }
 
         if ui
             .slider(&mut vol, 0.0..=1.0)

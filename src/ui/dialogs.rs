@@ -199,6 +199,8 @@ impl BlmApp {
         self.render_playlist_dialogs(ui);
         self.render_download_delete_dialog(ui);
         self.render_clear_history_confirm_dialog(ui);
+        self.render_clear_queue_confirm_dialog(ui);
+        self.render_logout_confirm_dialog(ui);
         self.render_unlink_bili_confirm_dialog(ui);
         self.render_import_fav_dialog(ui);
         self.render_login_dialog(ui);
@@ -227,6 +229,53 @@ impl BlmApp {
             self.clear_history_confirm_open = false;
         } else if !ui.is_dialog_open("clear_history") {
             self.clear_history_confirm_open = false;
+        }
+    }
+
+    fn render_clear_queue_confirm_dialog(&mut self, ui: &mut Ui<'_>) {
+        if !self.clear_queue_confirm_open {
+            return;
+        }
+        let count = self.state.queue.len() as i64;
+        let confirmed = ui
+            .alert_dialog("clear_queue", t!("dialog-clear-queue-title"))
+            .description(t!("dialog-clear-queue-desc", count = count))
+            .confirm(t!("queue-clear"))
+            .danger()
+            .confirmed();
+        if confirmed {
+            self.state.clear_queue();
+            self.clear_queue_confirm_open = false;
+        } else if !ui.is_dialog_open("clear_queue") {
+            self.clear_queue_confirm_open = false;
+        }
+    }
+
+    fn render_logout_confirm_dialog(&mut self, ui: &mut Ui<'_>) {
+        if !self.logout_confirm_open {
+            return;
+        }
+        if self.state.user.is_none() {
+            self.logout_confirm_open = false;
+            return;
+        }
+        let name = self
+            .state
+            .user
+            .as_ref()
+            .map(|u| u.uname.clone())
+            .unwrap_or_default();
+        let confirmed = ui
+            .alert_dialog("logout_confirm", t!("dialog-logout-title"))
+            .description(t!("dialog-logout-desc", name = name.as_str()))
+            .confirm(t!("account-logout"))
+            .danger()
+            .confirmed();
+        if confirmed {
+            self.state.logout();
+            self.logout_confirm_open = false;
+        } else if !ui.is_dialog_open("logout_confirm") {
+            self.logout_confirm_open = false;
         }
     }
 
