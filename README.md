@@ -65,7 +65,7 @@ cargo test --locked test_live_bilibili_pipeline -- --ignored --nocapture
 
 - blm-rs 不含遥测、统计或自动更新，也不会主动上传本地歌单、播放历史或日志。
 - 联网请求包括：B 站 API 与 CDN（榜单、搜索、播放流、收藏夹、下载）、LRCLIB 与网易云音乐（仅发送曲名 / 歌手等歌词检索词）、封面图片 CDN。
-- 登录 Cookie 仅保存在本地：Windows 安装版使用当前用户级 DPAPI 加密；Linux / macOS 上以 `0600` 权限明文保存（请自行保护用户目录与备份）。Windows 便携版的 `auth.json` 绑定当前系统用户，换机需要重新登录。
+- 登录 Cookie 仅保存在本地：Windows 使用当前用户级 DPAPI 加密；macOS 使用系统钥匙串（Keychain）；Linux 使用 Secret Service（GNOME Keyring / KWallet 等）。系统钥匙串不可用时，会回退到数据目录下 `0600` 权限的 `auth.json`（目录权限 `0700`）并在启动时提示；钥匙串恢复后会自动迁移。退出登录会删除凭据。DPAPI 与系统钥匙串凭据均绑定当前用户环境，换机需要重新登录。
 - 日志仅写入本地数据目录并自动轮转。
 
 ## 开源协议与第三方声明

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -38,6 +38,12 @@ pub enum LoadIssueKind {
     /// Windows DPAPI credentials could not be decrypted by this PC/user; original file kept intact.
     #[cfg(windows)]
     AuthDecryptFailed,
+    /// The OS keyring is unavailable; credentials remain in a private fallback file.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    AuthKeyringUnavailable,
+    /// Credentials stored in the OS keyring could not be decoded.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    AuthKeyringCorrupt,
 }
 
 /// A data file that failed to load or decrypt cleanly during startup.
@@ -227,6 +233,8 @@ pub struct AppStorage {
     load_failed: Arc<Mutex<[bool; 4]>>,
     #[cfg(windows)]
     auth_preserve_checked: Arc<AtomicBool>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    keyring_warned: Arc<AtomicBool>,
 }
 
 impl AppStorage {
@@ -248,6 +256,8 @@ impl AppStorage {
             load_failed: Arc::new(Mutex::new([false; 4])),
             #[cfg(windows)]
             auth_preserve_checked: Arc::new(AtomicBool::new(false)),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            keyring_warned: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -269,6 +279,21 @@ impl AppStorage {
 
     pub fn auth_path(&self) -> PathBuf {
         self.data_dir.join("auth.json")
+    }
+
+    fn auth_exists(&self) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            self.auth_path().exists()
+                || matches!(
+                    auth_keyring::read(&self.data_dir),
+                    auth_keyring::Read::Found(_)
+                )
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            self.auth_path().exists()
+        }
     }
 
     pub fn legacy_state_path(&self) -> PathBuf {
@@ -346,7 +371,7 @@ impl AppStorage {
                                 settings: !self.settings_path().exists(),
                                 library: !self.library_path().exists(),
                                 history: !self.history_path().exists(),
-                                auth: !self.auth_path().exists(),
+                                auth: !self.auth_exists(),
                             };
                             let save_ok = mask.is_empty() || self.save_masked(&data, mask).is_ok();
                             if save_ok {
@@ -398,7 +423,7 @@ impl AppStorage {
                 history = legacy.history.as_ref().clone();
                 restored.history = true;
             }
-            if !self.auth_path().exists() && cookies.is_empty() {
+            if !self.auth_exists() && cookies.is_empty() {
                 cookies = legacy.cookies;
                 restored.auth = true;
             }
@@ -600,23 +625,63 @@ impl AppStorage {
     fn write_auth_file(&self, cookies: &HashMap<String, String>) -> Result<()> {
         let auth_path = self.auth_path();
         if cookies.is_empty() {
-            if auth_path.exists() {
-                match fs::remove_file(&auth_path) {
-                    Ok(()) => {}
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(err) => {
-                        return Err(err).context("Failed to remove auth file");
-                    }
-                }
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if let Err(err) = auth_keyring::delete(&self.data_dir) {
+                self.warn_keyring_fallback(&err);
             }
+            remove_file_if_exists(&auth_path).context("Failed to remove auth file")?;
             self.remove_undecryptable_auth_backups();
         } else {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            self.write_auth_payload_keyring(cookies)?;
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             self.write_auth_payload(cookies)?;
         }
         self.remove_auth_quarantine_backups();
         Ok(())
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn write_auth_payload_keyring(&self, cookies: &HashMap<String, String>) -> Result<()> {
+        match self.store_auth_in_keyring(cookies) {
+            Ok(()) => {
+                if let Err(err) = remove_file_if_exists(&self.auth_path()) {
+                    self.warn_keyring_fallback(&format!(
+                        "could not remove private fallback auth file: {err}"
+                    ));
+                    let payload = encode_auth_payload(cookies)?;
+                    write_bytes_atomic_inner(&self.auth_path(), &payload, true)?;
+                }
+                Ok(())
+            }
+            Err(err) => {
+                self.warn_keyring_fallback(&err);
+                let _ = auth_keyring::delete(&self.data_dir);
+                let payload = encode_auth_payload(cookies)?;
+                write_bytes_atomic_inner(&self.auth_path(), &payload, true)
+            }
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn store_auth_in_keyring(
+        &self,
+        cookies: &HashMap<String, String>,
+    ) -> std::result::Result<(), String> {
+        let json = serde_json::to_string(cookies).map_err(|err| err.to_string())?;
+        auth_keyring::write(&self.data_dir, &json)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn warn_keyring_fallback(&self, err: &str) {
+        if !self.keyring_warned.swap(true, Ordering::Relaxed) {
+            crate::logging::warn(format!(
+                "OS keyring unavailable; using 0600 fallback auth file: {err}"
+            ));
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     fn write_auth_payload(&self, cookies: &HashMap<String, String>) -> Result<()> {
         // If the current `auth.json` cannot be decrypted on this machine/user (e.g. copied from
         // another Windows account), keep a copy before a new login overwrites it.
@@ -692,11 +757,29 @@ impl AppStorage {
         match read_file_bytes_retry(&path) {
             Ok(bytes) => match decode_auth_payload(&bytes) {
                 Ok((cookies, needs_migration)) => {
+                    #[cfg(windows)]
                     if needs_migration && !cookies.is_empty() {
                         // Best-effort upgrade of legacy plaintext auth to DPAPI; retried next
-                        // launch.
-                        // on failure while keeping the loaded session usable.
+                        // launch on failure while keeping the loaded session usable.
                         let _ = self.write_auth_payload(&cookies);
+                    }
+                    #[cfg(not(windows))]
+                    let _ = needs_migration;
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    if !cookies.is_empty() {
+                        // Move legacy plaintext or private fallback auth into the OS keyring.
+                        if let Err(err) = self.store_auth_in_keyring(&cookies) {
+                            self.warn_keyring_fallback(&err);
+                            issues.push(LoadIssue {
+                                file_name: issue_file_name(&path),
+                                kind: LoadIssueKind::AuthKeyringUnavailable,
+                            });
+                        } else if let Err(err) = remove_file_if_exists(&path) {
+                            crate::logging::warn(format!(
+                                "Stored credentials in OS keyring but could not remove fallback '{}': {err}",
+                                path.display()
+                            ));
+                        }
                     }
                     if !cookies.is_empty() {
                         // Active credentials decoded cleanly; stale backups of previously
@@ -720,7 +803,38 @@ impl AppStorage {
                     HashMap::new()
                 }
             },
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                {
+                    match auth_keyring::read(&self.data_dir) {
+                        auth_keyring::Read::Found(secret) => {
+                            match serde_json::from_str::<HashMap<String, String>>(&secret) {
+                                Ok(cookies) => {
+                                    if !cookies.is_empty() {
+                                        self.remove_undecryptable_auth_backups();
+                                    }
+                                    cookies
+                                }
+                                Err(_) => {
+                                    crate::logging::warn(
+                                        "Saved credentials in OS keyring could not be decoded",
+                                    );
+                                    issues.push(LoadIssue {
+                                        file_name: issue_file_name(&path),
+                                        kind: LoadIssueKind::AuthKeyringCorrupt,
+                                    });
+                                    HashMap::new()
+                                }
+                            }
+                        }
+                        auth_keyring::Read::Missing | auth_keyring::Read::Unavailable => {
+                            HashMap::new()
+                        }
+                    }
+                }
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                HashMap::new()
+            }
             Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
                 quarantine(failed, issues);
                 HashMap::new()
@@ -759,6 +873,14 @@ impl AppStorage {
                 let _ = fs::remove_dir_all(&legacy);
             }
         }
+    }
+}
+
+fn remove_file_if_exists(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
     }
 }
 
@@ -934,13 +1056,132 @@ where
     }
 }
 
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+mod auth_keyring {
+    use keyring::{Entry, Error as KeyringError};
+    use std::path::Path;
+
+    const SERVICE: &str = "blm-rs";
+    const ACCOUNT: &str = "auth";
+
+    pub enum Read {
+        Found(String),
+        Missing,
+        Unavailable,
+    }
+
+    fn entry() -> Result<Entry, String> {
+        Entry::new(SERVICE, ACCOUNT).map_err(|err| err.to_string())
+    }
+
+    pub fn read(_data_dir: &Path) -> Read {
+        let entry = match entry() {
+            Ok(entry) => entry,
+            Err(_) => return Read::Unavailable,
+        };
+        match entry.get_password() {
+            Ok(secret) => Read::Found(secret),
+            Err(KeyringError::NoEntry) => Read::Missing,
+            Err(_) => Read::Unavailable,
+        }
+    }
+
+    pub fn write(_data_dir: &Path, secret: &str) -> Result<(), String> {
+        entry()?.set_password(secret).map_err(|err| err.to_string())
+    }
+
+    pub fn delete(_data_dir: &Path) -> Result<(), String> {
+        match entry()?.delete_credential() {
+            Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
+            Err(err) => Err(err.to_string()),
+        }
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod auth_keyring {
+    use std::collections::{HashMap, HashSet};
+    use std::path::Path;
+    use std::sync::{LazyLock, Mutex};
+
+    static STORE: LazyLock<Mutex<HashMap<String, String>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    static UNAVAILABLE: LazyLock<Mutex<HashSet<String>>> =
+        LazyLock::new(|| Mutex::new(HashSet::new()));
+
+    pub enum Read {
+        Found(String),
+        Missing,
+        Unavailable,
+    }
+
+    fn key(data_dir: &Path) -> String {
+        data_dir.to_string_lossy().into_owned()
+    }
+
+    fn is_unavailable(data_dir: &Path) -> bool {
+        UNAVAILABLE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&key(data_dir))
+    }
+
+    pub fn set_unavailable(data_dir: &Path, unavailable: bool) {
+        let mut guard = UNAVAILABLE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if unavailable {
+            guard.insert(key(data_dir));
+        } else {
+            guard.remove(&key(data_dir));
+        }
+    }
+
+    pub fn read(data_dir: &Path) -> Read {
+        if is_unavailable(data_dir) {
+            return Read::Unavailable;
+        }
+        match STORE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&key(data_dir))
+        {
+            Some(secret) => Read::Found(secret.clone()),
+            None => Read::Missing,
+        }
+    }
+
+    pub fn write(data_dir: &Path, secret: &str) -> Result<(), String> {
+        if is_unavailable(data_dir) {
+            return Err("test keyring unavailable".to_string());
+        }
+        STORE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(key(data_dir), secret.to_string());
+        Ok(())
+    }
+
+    pub fn delete(data_dir: &Path) -> Result<(), String> {
+        if is_unavailable(data_dir) {
+            return Err("test keyring unavailable".to_string());
+        }
+        STORE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&key(data_dir));
+        Ok(())
+    }
+}
+
 #[cfg(windows)]
 const AUTH_DPAPI_MAGIC: &[u8] = b"BLMRS-AUTH-DPAPI-V1\n";
 #[cfg(windows)]
 const AUTH_DPAPI_ENTROPY: &[u8] = b"blm-rs/auth.json/v1";
 
-/// Encodes auth cookies for disk. On Windows, cookies are encrypted with user-scoped DPAPI;
-/// other platforms keep the private-mode (`0600`) JSON file.
+/// Encodes auth cookies for the private file fallback. On Windows, cookies are encrypted with
+/// user-scoped DPAPI; on macOS/Linux the OS keyring is primary and this JSON file is only written
+/// when the keyring is unavailable (with `0600` permissions).
 fn encode_auth_payload(cookies: &HashMap<String, String>) -> Result<Vec<u8>> {
     let json = serde_json::to_string(cookies).context("Failed to serialize JSON")?;
     #[cfg(windows)]
@@ -1053,8 +1294,8 @@ fn resolve_default_data_dir() -> Result<PathBuf> {
     let standard_dir = resolve_standard_data_dir();
     let data_dir = select_data_dir(portable_root.as_deref(), standard_dir);
     fs::create_dir_all(&data_dir).context("Failed to create data dir")?;
-    // Keep the data directory private because non-Windows auth cookies are stored in plaintext
-    // with 0600 file permissions.
+    // Keep the data directory private for local user data and the 0600 fallback auth file used
+    // when the OS keyring is unavailable.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1245,6 +1486,21 @@ pub fn sanitize_download_filename(
 mod tests {
     use super::*;
 
+    fn auth_persisted(storage: &AppStorage) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            storage.auth_path().exists()
+                || matches!(
+                    auth_keyring::read(&storage.data_dir),
+                    auth_keyring::Read::Found(_)
+                )
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            storage.auth_path().exists()
+        }
+    }
+
     #[test]
     fn test_playlist_json_roundtrip() {
         let tmp = std::env::temp_dir().join("blm_rs_playlist_test.json");
@@ -1309,13 +1565,14 @@ mod tests {
         );
         assert!(storage.settings_path().exists());
         assert!(storage.library_path().exists());
-        assert!(storage.auth_path().exists());
+        assert!(auth_persisted(&storage));
         assert!(!storage.legacy_state_path().exists());
 
-        // Clearing cookies deletes auth.json
+        // Clearing cookies removes stored credentials
         let mut logged_out = migrated;
         logged_out.cookies.clear();
         storage.save_masked(&logged_out, SaveMask::auth()).unwrap();
+        assert!(!auth_persisted(&storage));
         assert!(!storage.auth_path().exists());
 
         let _ = fs::remove_dir_all(&dir);
@@ -1334,13 +1591,14 @@ mod tests {
             .insert("SESSDATA".to_string(), "fresh".to_string());
         storage.save_masked(&data, SaveMask::auth()).unwrap();
         assert!(!backup.exists());
-        assert!(storage.auth_path().exists());
+        assert!(auth_persisted(&storage));
 
         let backup = dir.join("auth.json.corrupt-1700000001");
         fs::write(&backup, "corrupt").unwrap();
         data.cookies.clear();
         storage.save_masked(&data, SaveMask::auth()).unwrap();
         assert!(!backup.exists());
+        assert!(!auth_persisted(&storage));
         assert!(!storage.auth_path().exists());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1876,6 +2134,124 @@ mod tests {
         );
         // Successful decode makes the undecryptable backup stale; sign-out also removes any.
         assert!(!backups[0].exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn test_keyring_auth_roundtrip_migration_and_logout() {
+        let dir = std::env::temp_dir().join(format!(
+            "blm_keyring_roundtrip_test_{}_{}",
+            now_unix_secs(),
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        auth_keyring::set_unavailable(&dir, false);
+        let storage = AppStorage::for_dir(dir.clone());
+
+        // New saves go to the keyring instead of a plaintext file.
+        let mut data = PersistedData::default();
+        data.cookies
+            .insert("SESSDATA".to_string(), "keyring-secret".to_string());
+        storage.save_masked(&data, SaveMask::auth()).unwrap();
+        assert!(!storage.auth_path().exists());
+        assert!(auth_persisted(&storage));
+
+        let report = AppStorage::for_dir(dir.clone()).load_with_report();
+        assert!(report.issues.is_empty());
+        assert_eq!(
+            report.data.cookies.get("SESSDATA").map(String::as_str),
+            Some("keyring-secret")
+        );
+
+        // Logging out removes the keyring entry.
+        let mut logged_out = report.data;
+        logged_out.cookies.clear();
+        storage.save_masked(&logged_out, SaveMask::auth()).unwrap();
+        assert!(!auth_persisted(&storage));
+        let after = AppStorage::for_dir(dir.clone()).load_with_report();
+        assert!(after.data.cookies.is_empty());
+        assert!(after.issues.is_empty());
+
+        // A legacy plaintext file is migrated into the keyring and removed.
+        fs::write(
+            storage.auth_path(),
+            br#"{"SESSDATA":"legacy-keyring-secret"}"#,
+        )
+        .unwrap();
+        let migrated = AppStorage::for_dir(dir.clone()).load_with_report();
+        assert!(migrated.issues.is_empty());
+        assert_eq!(
+            migrated.data.cookies.get("SESSDATA").map(String::as_str),
+            Some("legacy-keyring-secret")
+        );
+        assert!(!storage.auth_path().exists());
+        assert!(auth_persisted(&storage));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn test_keyring_unavailable_falls_back_to_private_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "blm_keyring_fallback_test_{}_{}",
+            now_unix_secs(),
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        auth_keyring::set_unavailable(&dir, true);
+        let storage = AppStorage::for_dir(dir.clone());
+
+        let mut data = PersistedData::default();
+        data.cookies
+            .insert("SESSDATA".to_string(), "fallback-secret".to_string());
+        storage.save_masked(&data, SaveMask::auth()).unwrap();
+        assert!(storage.auth_path().exists());
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(storage.auth_path())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        let report = AppStorage::for_dir(dir.clone()).load_with_report();
+        assert_eq!(
+            report.data.cookies.get("SESSDATA").map(String::as_str),
+            Some("fallback-secret")
+        );
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|issue| issue.kind == LoadIssueKind::AuthKeyringUnavailable)
+        );
+
+        auth_keyring::set_unavailable(&dir, false);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn test_keyring_corrupt_secret_is_reported() {
+        let dir = std::env::temp_dir().join(format!(
+            "blm_keyring_corrupt_test_{}_{}",
+            now_unix_secs(),
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        auth_keyring::set_unavailable(&dir, false);
+        auth_keyring::write(&dir, "{ not valid json").unwrap();
+        let storage = AppStorage::for_dir(dir.clone());
+
+        let report = storage.load_with_report();
+        assert!(report.data.cookies.is_empty());
+        assert_eq!(report.issues.len(), 1);
+        assert_eq!(report.issues[0].kind, LoadIssueKind::AuthKeyringCorrupt);
+
         let _ = fs::remove_dir_all(&dir);
     }
 

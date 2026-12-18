@@ -304,7 +304,7 @@ settings-about-desc = Unofficial Bilibili Music desktop client (GPL-3.0-only)
 settings-about-copyright = Copyright (C) 2026 blm-rs contributors
 settings-about-license = Licensed under the GNU General Public License v3.0 only, with ABSOLUTELY NO WARRANTY.
 settings-about-disclaimer = Unofficial third-party client; not affiliated with or endorsed by Bilibili. Bilibili and its logo are trademarks of their owner.
-settings-about-privacy = No telemetry. Cookies are encrypted with Windows DPAPI on Windows, or stored locally with 0600 permissions on Linux/macOS; lyrics queries are sent to LRCLIB and NetEase.
+settings-about-privacy = No telemetry. Cookies are encrypted with Windows DPAPI on Windows, or stored in the system keyring on macOS (Keychain) and Linux (Secret Service), with a 0600 private-file fallback when unavailable; lyrics queries are sent to LRCLIB and NetEase.
 settings-about-source-btn = Source Code
 settings-about-license-btn = View License
 
@@ -444,6 +444,8 @@ toast-imported-playlists = Imported { $count ->
 toast-corrupt-backup = Data file { $file } was corrupt; original backed up to { $backup }
 toast-corrupt-unbacked = Data file { $file } was corrupt and could not be backed up; defaults loaded
 toast-auth-decrypt-failed = Could not decrypt saved credentials in { $file } on this PC or Windows account; please sign in again (original file preserved)
+toast-auth-keyring-unavailable = System keyring is unavailable; saved sign-in credentials remain in a private file readable only by your user
+toast-auth-keyring-corrupt = Saved sign-in credentials in the system keyring could not be read; please sign in again
 toast-logged-out = Signed out of Bilibili
 toast-login-success = Signed in to Bilibili!
 toast-cookie-login-success = Signed in via Cookie — welcome { $name }!

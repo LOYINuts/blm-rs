@@ -927,6 +927,19 @@ impl AppState {
                     ));
                     t!("toast-auth-decrypt-failed", file = issue.file_name.as_str()).to_string()
                 }
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                LoadIssueKind::AuthKeyringUnavailable => {
+                    crate::logging::warn(format!(
+                        "OS keyring unavailable; '{}' remains as a private fallback file",
+                        issue.file_name
+                    ));
+                    t!("toast-auth-keyring-unavailable").to_string()
+                }
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                LoadIssueKind::AuthKeyringCorrupt => {
+                    crate::logging::warn("Saved credentials in OS keyring could not be decoded");
+                    t!("toast-auth-keyring-corrupt").to_string()
+                }
             };
             state.set_toast(msg);
         }

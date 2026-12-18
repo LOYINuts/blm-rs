@@ -62,7 +62,7 @@ CPUI windowing and widgets live in `src/ui/` and `src/main.rs`, with `Bitmap` in
 ├── settings.json       # UI preferences, font/scale, quality, EQ, download path
 ├── library.json        # Favorites, playlists (including linked Bili folder IDs), and download records
 ├── history.json        # Playback history (batched flush)
-├── auth.json           # Bilibili cookies (DPAPI-encrypted on Windows, 0600 on Unix)
+├── auth.json           # Fallback Bilibili cookies (DPAPI-encrypted on Windows; macOS Keychain / Linux Secret Service normally store credentials outside this file; private 0600 fallback)
 ├── auth.json.corrupt-* # Quarantined unreadable auth backups (removed on next auth save/clear)
 ├── auth.json.undecryptable-* # Backups made before overwriting undecryptable DPAPI auth (removed on successful load/sign-out)
 ├── cache/

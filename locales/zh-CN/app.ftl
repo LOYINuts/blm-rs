@@ -292,7 +292,7 @@ settings-about-desc = 非官方 B 站音乐桌面客户端（GPL-3.0-only）
 settings-about-copyright = 版权所有 (C) 2026 blm-rs 贡献者
 settings-about-license = 依据 GNU 通用公共许可证第 3 版（仅限 v3）授权，不提供任何担保。
 settings-about-disclaimer = 本软件为第三方非官方客户端，与哔哩哔哩官方无关联或授权关系；相关名称与标识归其权利人所有。
-settings-about-privacy = 无遥测。Windows 上 Cookie 使用 DPAPI 加密；Linux/macOS 上以 0600 权限本地明文保存。歌词检索会向 LRCLIB 与网易云音乐发送曲名/歌手查询。
+settings-about-privacy = 无遥测。Windows 上 Cookie 使用 DPAPI 加密；macOS 使用系统钥匙串（Keychain），Linux 使用 Secret Service，不可用时回退到 0600 权限的私密文件。歌词检索会向 LRCLIB 与网易云音乐发送曲名/歌手查询。
 settings-about-source-btn = 源代码
 settings-about-license-btn = 查看许可证
 
@@ -408,6 +408,8 @@ toast-imported-playlists = 成功导入 { $count } 个本地歌单
 toast-corrupt-backup = 数据文件 { $file } 已损坏，原文件已备份为 { $backup }
 toast-corrupt-unbacked = 数据文件 { $file } 已损坏且无法备份，已加载默认值
 toast-auth-decrypt-failed = 当前设备或系统账户无法解密 { $file } 中的登录凭据，请重新扫码登录（原文件已保留）
+toast-auth-keyring-unavailable = 系统钥匙串不可用，登录凭据将保存在仅当前用户可读的私密文件中
+toast-auth-keyring-corrupt = 系统钥匙串中的登录凭据无法读取，请重新登录
 toast-logged-out = 已退出 Bilibili 账号
 toast-login-success = Bilibili 账号登录成功！
 toast-cookie-login-success = Cookie 登录成功，欢迎 { $name }！
