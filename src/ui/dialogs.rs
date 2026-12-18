@@ -257,6 +257,9 @@ impl BlmApp {
         }
         if self.state.user.is_none() {
             self.logout_confirm_open = false;
+            // The account may have expired while the confirm dialog was visible; close the CPUI
+            // dialog so it does not linger as an open dialog id behind a cleared modal flag.
+            ui.close_dialog("logout_confirm");
             return;
         }
         let name = self

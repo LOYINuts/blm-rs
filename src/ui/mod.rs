@@ -1050,14 +1050,19 @@ impl App for BlmApp {
             ui.request_repaint_after(delay);
         }
         if let Some((pl_id, pl_name)) = self.export_bili_resume.take() {
-            if self.state.user.is_some() && !self.state.qr_modal_open {
+            if self.state.qr_modal_open {
+                // Login still in progress: keep waiting for the user to finish.
+                self.export_bili_resume = Some((pl_id, pl_name));
+            } else if self.state.user.is_some() {
                 self.export_bili_err.clear();
                 self.export_bili_playlist = Some((pl_id, pl_name));
-            } else if !self.state.qr_modal_open {
-                // Login dialog was dismissed without signing in.
-            } else {
+            } else if self.state.persisted.cookies.contains_key("SESSDATA") {
+                // QR success closes the modal and saves cookies before the async nav check fills
+                // in `state.user`; keep the request pending across that one-frame gap instead of
+                // discarding it.
                 self.export_bili_resume = Some((pl_id, pl_name));
             }
+            // Otherwise the login dialog was dismissed without signing in; drop the request.
         }
 
         let bar_h = (PLAYER_BAR_BASE_HEIGHT * self.state.ui_scale()).round();
