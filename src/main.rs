@@ -23,7 +23,27 @@ fn main() {
         logging::error(format!("startup failed: {err:#}"));
         logging::flush();
         eprintln!("blm-rs failed to start: {err:#}");
+        persist_startup_error(&format!("{err:#}"));
         std::process::exit(1);
+    }
+}
+
+/// Last-resort diagnostic: on release builds the Windows subsystem hides `eprintln!`, and if
+/// storage resolution failed before `logging::init` there is no log directory yet, so the failure
+/// would otherwise be invisible. Append it to a stable path under the temp dir.
+fn persist_startup_error(detail: &str) {
+    use std::io::Write;
+    let path = std::env::temp_dir().join("blm-rs-startup-error.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = writeln!(
+            file,
+            "[{}] startup failed: {detail}",
+            storage::now_unix_secs()
+        );
     }
 }
 
