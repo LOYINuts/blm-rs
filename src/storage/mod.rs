@@ -376,12 +376,15 @@ impl AppStorage {
         let mut history: Vec<Track> =
             load_json_or_quarantine(&self.history_path(), false, 2, &mut failed, &mut issues);
         let mut cookies = self.load_auth_or_quarantine(&mut failed, &mut issues);
+        let mut restored = SaveMask::default();
 
         if let Some(legacy) = legacy_data {
-            // If persisting a missing migrated slice failed, keep the in-memory legacy value so
-            // the user's data is not lost for this session; existing split files win.
+            // If persisting a missing migrated slice failed (or the existing split file turned out
+            // to be corrupt and was quarantined above), restore the legacy value in memory and
+            // re-persist it so the next launch does not start empty.
             if !self.settings_path().exists() {
                 settings = legacy.settings;
+                restored.settings = true;
             }
             if !self.library_path().exists() {
                 lib = LibraryFile {
@@ -389,29 +392,34 @@ impl AppStorage {
                     playlists: legacy.playlists.as_ref().clone(),
                     downloads: legacy.downloads.as_ref().clone(),
                 };
+                restored.library = true;
             }
             if !self.history_path().exists() {
                 history = legacy.history.as_ref().clone();
+                restored.history = true;
             }
             if !self.auth_path().exists() && cookies.is_empty() {
                 cookies = legacy.cookies;
+                restored.auth = true;
             }
         }
         if let Ok(mut guard) = self.load_failed.lock() {
             *guard = failed;
         }
 
-        LoadReport {
-            data: PersistedData {
-                settings,
-                favorites: Arc::new(lib.favorites),
-                playlists: Arc::new(lib.playlists),
-                downloads: Arc::new(lib.downloads),
-                history: Arc::new(history),
-                cookies,
-            },
-            issues,
+        let data = PersistedData {
+            settings,
+            favorites: Arc::new(lib.favorites),
+            playlists: Arc::new(lib.playlists),
+            downloads: Arc::new(lib.downloads),
+            history: Arc::new(history),
+            cookies,
+        };
+        if !restored.is_empty() {
+            let _ = self.save_masked(&data, restored);
         }
+
+        LoadReport { data, issues }
     }
 
     /// Atomically persists only the files flagged in `mask`, minimizing SSD writes.
@@ -1707,6 +1715,45 @@ mod tests {
         assert_eq!(report.data.playlists[0].name, "Keep Me");
         assert!(!storage.legacy_state_path().exists());
         assert!(storage.legacy_migration_marker_path().exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_legacy_migration_repersists_corrupt_split_slice() {
+        let dir = std::env::temp_dir().join(format!(
+            "blm_legacy_corrupt_split_test_{}_{}",
+            now_unix_secs(),
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let storage = AppStorage::for_dir(dir.clone());
+
+        // The split library file exists but is corrupt; legacy state.json holds the real data.
+        fs::write(storage.library_path(), b"{ corrupt").unwrap();
+        let mut legacy = PersistedData::default();
+        Arc::make_mut(&mut legacy.playlists).push(Playlist {
+            id: "legacy-list".to_string(),
+            name: "Legacy List".to_string(),
+            tracks: Vec::new(),
+            created_at: 1,
+            linked_fav_id: None,
+        });
+        fs::write(
+            storage.legacy_state_path(),
+            serde_json::to_string_pretty(&legacy).unwrap(),
+        )
+        .unwrap();
+
+        let first = storage.load_with_report();
+        assert_eq!(first.data.playlists.len(), 1);
+        assert_eq!(first.data.playlists[0].name, "Legacy List");
+        assert!(!storage.legacy_state_path().exists());
+
+        // A fresh load with no legacy file left must still see the migrated library, proving the
+        // restored slice was re-persisted after the corrupt split file was quarantined.
+        let second = AppStorage::for_dir(dir.clone()).load_with_report();
+        assert_eq!(second.data.playlists.len(), 1);
+        assert_eq!(second.data.playlists[0].name, "Legacy List");
         let _ = fs::remove_dir_all(&dir);
     }
 

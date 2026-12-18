@@ -344,6 +344,9 @@ pub fn parse_cookie_input(raw: &str) -> Result<HashMap<String, String>> {
         parse_cookie_pairs(body, &mut map)?;
     } else {
         // User pasted bare SESSDATA value directly
+        if !super::is_valid_cookie_value(body) {
+            bail!("{}", t!("err-bili-cookie-invalid"));
+        }
         map.insert("SESSDATA".to_string(), body.to_string());
     }
 

@@ -99,6 +99,7 @@ pub enum AsyncEvent {
         auto_play_index: Option<usize>,
         result: Result<VideoDetail, String>,
     },
+    CacheCleared,
     AudioReady {
         request_id: u64,
         track: Track,
@@ -152,6 +153,7 @@ pub enum AsyncEvent {
         result: Result<(String, Vec<Track>), String>,
     },
     FavDealFinished {
+        auth_epoch: u64,
         added: bool,
         result: Result<(), String>,
     },
@@ -252,11 +254,15 @@ pub struct AppState {
     pub search_page: u32,
     pub search_has_more: bool,
     pub search_loading: bool,
+    pub search_error: Option<String>,
+    pub cache_clearing: bool,
     search_request_id: u64,
 
     pub selected_video: Option<VideoDetail>,
     pub selected_video_tracks: Vec<Track>,
     pub video_loading: bool,
+    pub video_error: Option<String>,
+    pub video_retry_input: Option<VideoInput>,
     video_request_id: u64,
 
     pub user: Option<BiliUser>,
@@ -578,19 +584,30 @@ async fn run_auto_lyrics_task(
 
     let mut doc = None;
     let mut plain_fallback = None;
+    let mut resolve_error: Option<String> = None;
     for cand in candidates.iter().take(5) {
-        if let Ok(loaded) = resolve_candidate_lyrics(http, cand).await {
-            if loaded.synced {
-                doc = Some(loaded);
-                break;
+        match resolve_candidate_lyrics(http, cand).await {
+            Ok(loaded) => {
+                if loaded.synced {
+                    doc = Some(loaded);
+                    break;
+                }
+                if plain_fallback.is_none() {
+                    plain_fallback = Some(loaded);
+                }
             }
-            if plain_fallback.is_none() {
-                plain_fallback = Some(loaded);
+            Err(err) => {
+                resolve_error.get_or_insert_with(|| err.to_string());
             }
         }
     }
     if doc.is_none() {
         doc = plain_fallback;
+    }
+    if doc.is_none() && resolve_error.is_some() {
+        // Candidates were found but every resolution failed; surface that cause instead of an
+        // earlier search-stage error that has already been superseded by the fallbacks.
+        last_error = resolve_error;
     }
 
     tx.send(AsyncEvent::LyricsAutoLoaded {
@@ -790,10 +807,14 @@ impl AppState {
             search_page: 1,
             search_has_more: false,
             search_loading: false,
+            search_error: None,
+            cache_clearing: false,
             search_request_id: 0,
             selected_video: None,
             selected_video_tracks: Vec::new(),
             video_loading: false,
+            video_error: None,
+            video_retry_input: None,
             video_request_id: 0,
             user: None,
             bili_fav_folders: Vec::new(),
@@ -949,19 +970,22 @@ impl AppState {
     }
 
     pub fn clear_cache_async(&mut self) {
+        if self.cache_clearing {
+            return;
+        }
+        self.cache_clearing = true;
         self.covers.clear_memory();
         self.stream_meta.clear();
         self.lyric_cache.clear();
         self.lyric_cache_order.clear();
         let storage = self.storage.clone();
         let covers = self.covers.clone();
-        let wake = Arc::clone(&self.wake);
+        let tx = self.evt_tx.clone();
         self.rt.spawn_blocking(move || {
             storage.cleanup_legacy_caches();
             covers.clear_disk_blocking();
-            notify_wake(&wake);
+            tx.send(AsyncEvent::CacheCleared);
         });
-        self.set_toast(t!("toast-cache-cleared").to_string());
     }
 
     pub fn open_data_dir(&self) {
@@ -1255,12 +1279,14 @@ impl AppState {
         self.search_query = query.clone();
         self.search_page = 1;
         self.search_has_more = false;
+        self.search_results.clear();
         self.run_search(query, 1);
     }
 
     pub fn run_search(&mut self, query: String, page: u32) {
         self.search_request_id = self.search_request_id.wrapping_add(1);
         let req_id = self.search_request_id;
+        self.search_error = None;
         self.search_loading = true;
         let bili = self.bili.clone();
         let tx = self.evt_tx.clone();
@@ -1282,6 +1308,8 @@ impl AppState {
         self.video_request_id = self.video_request_id.wrapping_add(1);
         let req_id = self.video_request_id;
         self.video_loading = true;
+        self.video_error = None;
+        self.video_retry_input = Some(input.clone());
         // Never leave the previously opened video visible if loading the new one fails.
         self.selected_video = None;
         self.selected_video_tracks.clear();
@@ -2350,7 +2378,10 @@ impl AppState {
         }
 
         // Reuse in-memory RAM lyrics cache (0 network, 0 SSD writes)
-        if let Some(cached) = self.lyric_cache.get(&lyric_track_key(track)).cloned() {
+        let cache_key = lyric_track_key(track);
+        if let Some(cached) = self.lyric_cache.get(&cache_key).cloned() {
+            self.lyric_cache_order.retain(|k| k != &cache_key);
+            self.lyric_cache_order.push_back(cache_key);
             self.lyric_status = LyricStatus::Loaded(cached);
             return None;
         }
@@ -2378,6 +2409,14 @@ impl AppState {
         let query = self.lyric_query_input.trim().to_string();
         if query.is_empty() {
             return;
+        }
+        // Invalidating the in-flight auto-lyrics request must not leave the lyrics pane stuck on
+        // `Loading`: fall back to the status that preceded it until the user picks a candidate.
+        if matches!(self.lyric_status, LyricStatus::Loading) {
+            self.lyric_status = self
+                .lyric_previous_status
+                .take()
+                .unwrap_or(LyricStatus::NotFound);
         }
         self.lyric_request_id = self.lyric_request_id.wrapping_add(1);
         let req_id = self.lyric_request_id;
@@ -2720,6 +2759,7 @@ impl AppState {
         }
         let bili = self.bili.clone();
         let tx = self.evt_tx.clone();
+        let auth_epoch = self.auth_epoch;
         self.rt.spawn(async move {
             let res = async {
                 let resolved_aid = bili.resolve_track_aid(&bvid, aid).await?;
@@ -2729,6 +2769,7 @@ impl AppState {
             .await
             .map_err(|e| e.to_string());
             tx.send(AsyncEvent::FavDealFinished {
+                auth_epoch,
                 added: add,
                 result: res,
             });
@@ -2780,10 +2821,25 @@ impl AppState {
                 sync_target = Some((removed.bvid, removed.aid, fid));
             }
             self.save_library();
+            self.set_toast(t!("toast-removed-from-playlist").to_string());
         }
         if let Some((bvid, aid, fid)) = sync_target {
             self.spawn_fav_deal_sync(bvid, aid, fid, false);
         }
+    }
+
+    /// Invalidates in-flight auth-scoped account requests and clears their busy indicators.
+    /// Callers that start or cancel a cookie login must use this instead of bumping `auth_epoch`
+    /// alone, otherwise the completion events are dropped while `fav_syncing` or the folder
+    /// loading flags remain set forever.
+    fn invalidate_auth_inflight(&mut self) {
+        self.auth_epoch = self.auth_epoch.wrapping_add(1);
+        self.own_fav_folders_request_id = self.own_fav_folders_request_id.wrapping_add(1);
+        self.public_fav_folders_request_id = self.public_fav_folders_request_id.wrapping_add(1);
+        self.fav_syncing = false;
+        self.fav_syncing_playlist = None;
+        self.bili_fav_folders_loading = false;
+        self.bili_fav_tracks_loading = false;
     }
 
     pub fn start_qr_login(&mut self) {
@@ -2795,8 +2851,8 @@ impl AppState {
         self.qr_poll_inflight = false;
         self.qr_status_text = t!("status-qr-fetching").to_string();
         if self.cookie_login_busy {
-            self.auth_epoch = self.auth_epoch.wrapping_add(1);
             self.cookie_login_busy = false;
+            self.invalidate_auth_inflight();
         }
         self.cookie_login_status.clear();
         let bili = self.bili.clone();
@@ -2813,8 +2869,8 @@ impl AppState {
     pub fn close_login_modal(&mut self) {
         let was_active = self.qr_modal_open || self.cookie_login_busy || self.qr_session.is_some();
         if self.cookie_login_busy {
-            self.auth_epoch = self.auth_epoch.wrapping_add(1);
             self.cookie_login_busy = false;
+            self.invalidate_auth_inflight();
         }
         if was_active {
             self.qr_request_id = self.qr_request_id.wrapping_add(1);
@@ -2836,7 +2892,7 @@ impl AppState {
             self.cookie_login_status = t!("status-cookie-empty").to_string();
             return;
         }
-        self.auth_epoch = self.auth_epoch.wrapping_add(1);
+        self.invalidate_auth_inflight();
         let epoch = self.auth_epoch;
         self.cookie_login_busy = true;
         self.cookie_login_status = t!("status-cookie-verifying").to_string();
@@ -2898,7 +2954,11 @@ impl AppState {
     fn insert_lyric_cache(&mut self, doc: &Arc<LyricsDoc>) {
         if let Some(ref t) = self.current_track {
             let key = lyric_track_key(t);
-            if !self.lyric_cache.contains_key(&key) {
+            if self.lyric_cache.contains_key(&key) {
+                // Refresh recency so a replayed track stays in the cache instead of being
+                // evicted ahead of one-shot entries.
+                self.lyric_cache_order.retain(|k| k != &key);
+            } else {
                 while self.lyric_cache.len() >= 32 {
                     if let Some(oldest) = self.lyric_cache_order.pop_front() {
                         self.lyric_cache.remove(&oldest);
@@ -2907,8 +2967,8 @@ impl AppState {
                         break;
                     }
                 }
-                self.lyric_cache_order.push_back(key.clone());
             }
+            self.lyric_cache_order.push_back(key.clone());
             self.lyric_cache.insert(key, Arc::clone(doc));
         }
     }
@@ -3111,7 +3171,13 @@ impl AppState {
                                     self.search_results = items;
                                 }
                             }
-                            Err(err) => self.set_toast(err),
+                            Err(err) => {
+                                if page == 1 {
+                                    self.search_results.clear();
+                                    self.search_error = Some(err.clone());
+                                }
+                                self.set_toast(err);
+                            }
                         }
                     }
                 }
@@ -3124,6 +3190,7 @@ impl AppState {
                         self.video_loading = false;
                         match result {
                             Ok(detail) => {
+                                self.video_error = None;
                                 let tracks = detail.to_tracks();
                                 self.selected_video_tracks = tracks;
                                 self.selected_video = Some(detail);
@@ -3132,9 +3199,16 @@ impl AppState {
                                     self.play_queue(queue_tracks, idx);
                                 }
                             }
-                            Err(err) => self.set_toast(err),
+                            Err(err) => {
+                                self.video_error = Some(err.clone());
+                                self.set_toast(err);
+                            }
                         }
                     }
+                }
+                AsyncEvent::CacheCleared => {
+                    self.cache_clearing = false;
+                    self.set_toast(t!("toast-cache-cleared").to_string());
                 }
                 AsyncEvent::AudioReady {
                     request_id,
@@ -3228,47 +3302,59 @@ impl AppState {
                     }
                 }
                 AsyncEvent::QrPolled { request_id, result } => {
-                    if request_id == self.qr_request_id && self.qr_modal_open && self.qr_poll_active
-                    {
-                        self.qr_poll_inflight = false;
-                        match result {
-                            Ok((QrPollStatus::WaitingScan, _)) => {
-                                self.qr_status_text = t!("status-qr-waiting").to_string();
+                    if request_id != self.qr_request_id {
+                        continue;
+                    }
+                    self.qr_poll_inflight = false;
+                    if !(self.qr_modal_open && self.qr_poll_active) {
+                        // Modal closed or the user switched tabs while the poll was in flight.
+                        // Drop this result but release the in-flight latch so polling resumes
+                        // when they return to the QR tab.
+                        continue;
+                    }
+                    match result {
+                        Ok((QrPollStatus::WaitingScan, _)) => {
+                            self.qr_status_text = t!("status-qr-waiting").to_string();
+                        }
+                        Ok((QrPollStatus::ScannedWaitingConfirm, _)) => {
+                            self.qr_status_text = t!("status-qr-scanned").to_string();
+                        }
+                        Ok((QrPollStatus::Expired, _)) => {
+                            self.qr_status_text = t!("status-qr-expired").to_string();
+                            self.qr_poll_active = false;
+                            self.qr_session = None;
+                        }
+                        Ok((QrPollStatus::Success, new_cookies)) => {
+                            self.auth_epoch = self.auth_epoch.wrapping_add(1);
+                            self.qr_request_id = self.qr_request_id.wrapping_add(1);
+                            self.cookie_login_busy = false;
+                            self.fav_syncing = false;
+                            self.fav_syncing_playlist = None;
+                            if !new_cookies.is_empty() {
+                                self.bili.replace_auth_cookies_sync(new_cookies);
                             }
-                            Ok((QrPollStatus::ScannedWaitingConfirm, _)) => {
-                                self.qr_status_text = t!("status-qr-scanned").to_string();
+                            let exported = self.bili.export_cookies_sync();
+                            self.qr_modal_open = false;
+                            self.qr_poll_active = false;
+                            self.qr_poll_inflight = false;
+                            self.qr_session = None;
+                            self.cookie_login_input.clear();
+                            self.cookie_login_status.clear();
+                            if exported.contains_key("SESSDATA") {
+                                self.persisted.cookies = exported;
+                                self.save_auth();
                             }
-                            Ok((QrPollStatus::Expired, _)) => {
-                                self.qr_status_text = t!("status-qr-expired").to_string();
-                                self.qr_poll_active = false;
-                                self.qr_session = None;
-                            }
-                            Ok((QrPollStatus::Success, new_cookies)) => {
-                                self.auth_epoch = self.auth_epoch.wrapping_add(1);
-                                self.qr_request_id = self.qr_request_id.wrapping_add(1);
-                                self.cookie_login_busy = false;
-                                self.fav_syncing = false;
-                                self.fav_syncing_playlist = None;
-                                if !new_cookies.is_empty() {
-                                    self.bili.replace_auth_cookies_sync(new_cookies);
-                                }
-                                let exported = self.bili.export_cookies_sync();
-                                self.qr_modal_open = false;
-                                self.qr_poll_active = false;
-                                self.qr_poll_inflight = false;
-                                self.qr_session = None;
-                                self.cookie_login_input.clear();
-                                self.cookie_login_status.clear();
-                                if exported.contains_key("SESSDATA") {
-                                    self.persisted.cookies = exported;
-                                    self.save_auth();
-                                }
-                                self.set_toast(t!("toast-login-success").to_string());
-                                self.check_login_status();
-                            }
-                            Err(err) => {
-                                self.qr_status_text = err;
-                            }
+                            // The new account's identity and folders are loaded asynchronously
+                            // by `check_login_status`; drop the previous account's state now
+                            // so a failed nav check cannot keep old folders linked to the new
+                            // credentials.
+                            self.user = None;
+                            self.reset_account_scoped_feeds();
+                            self.set_toast(t!("toast-login-success").to_string());
+                            self.check_login_status();
+                        }
+                        Err(err) => {
+                            self.qr_status_text = err;
                         }
                     }
                 }
@@ -3455,11 +3541,13 @@ impl AppState {
                     playlist_id,
                     result,
                 } => {
-                    self.fav_syncing = false;
-                    self.fav_syncing_playlist = None;
-                    if auth_epoch != self.auth_epoch {
+                    if auth_epoch != self.auth_epoch
+                        || self.fav_syncing_playlist.as_deref() != Some(playlist_id.as_str())
+                    {
                         continue;
                     }
+                    self.fav_syncing = false;
+                    self.fav_syncing_playlist = None;
                     match result {
                         Ok((_, tracks)) => {
                             if let Some(pl) = Arc::make_mut(&mut self.persisted.playlists)
@@ -3482,18 +3570,27 @@ impl AppState {
                         Err(err) => self.set_toast(err),
                     }
                 }
-                AsyncEvent::FavDealFinished { added, result } => match result {
-                    Ok(()) => {
-                        let msg = if added {
-                            t!("toast-bili-deal-added").to_string()
-                        } else {
-                            t!("toast-bili-deal-removed").to_string()
-                        };
-                        self.set_toast(msg);
-                        self.refresh_own_fav_folders_silent();
+                AsyncEvent::FavDealFinished {
+                    auth_epoch,
+                    added,
+                    result,
+                } => {
+                    if auth_epoch != self.auth_epoch {
+                        continue;
                     }
-                    Err(err) => self.set_toast(err),
-                },
+                    match result {
+                        Ok(()) => {
+                            let msg = if added {
+                                t!("toast-bili-deal-added").to_string()
+                            } else {
+                                t!("toast-bili-deal-removed").to_string()
+                            };
+                            self.set_toast(msg);
+                            self.refresh_own_fav_folders_silent();
+                        }
+                        Err(err) => self.set_toast(err),
+                    }
+                }
                 AsyncEvent::PlaylistExportedToBili {
                     auth_epoch,
                     playlist_id,
@@ -3501,11 +3598,13 @@ impl AppState {
                     link_after,
                     result,
                 } => {
-                    self.fav_syncing = false;
-                    self.fav_syncing_playlist = None;
-                    if auth_epoch != self.auth_epoch {
+                    if auth_epoch != self.auth_epoch
+                        || self.fav_syncing_playlist.as_deref() != Some(playlist_id.as_str())
+                    {
                         continue;
                     }
+                    self.fav_syncing = false;
+                    self.fav_syncing_playlist = None;
                     match result {
                         Ok((folder, synced, failed)) => {
                             let should_link = link_after && (synced > 0 || failed == 0);
@@ -3648,7 +3747,24 @@ impl AppState {
                             self.downloading_keys.remove(&key.0);
                         }
                     }
-                    if cancelled && result.is_err() {
+                    if cancelled {
+                        // The cancel may land just as the worker finishes successfully; honor it
+                        // by discarding the output instead of recording a completed download.
+                        if let Ok(record) = &result {
+                            let orphan = PathBuf::from(&record.file_path);
+                            let referenced = self
+                                .persisted
+                                .downloads
+                                .iter()
+                                .any(|r| std::path::Path::new(&r.file_path) == orphan);
+                            if !referenced {
+                                Self::spawn_remove_files(
+                                    &self.rt,
+                                    self.evt_tx.clone(),
+                                    vec![orphan],
+                                );
+                            }
+                        }
                         self.set_toast(t!("toast-download-cancelled").to_string());
                         continue;
                     }
@@ -3825,9 +3941,15 @@ impl AppState {
             let mut stale = Vec::new();
             self.downloading_keys.retain(|bvid, pages| {
                 pages.retain(|page, started| {
+                    // Borrowing the key avoids allocating a `(String, u32)` per active download
+                    // on every tick.
                     let idle = cancels
-                        .get(&(bvid.clone(), *page))
-                        .map_or_else(|| started.elapsed(), DownloadCancel::elapsed_since_activity);
+                        .iter()
+                        .find(|((b, p), _)| b == bvid && p == page)
+                        .map_or_else(
+                            || started.elapsed(),
+                            |(_, cancel)| cancel.elapsed_since_activity(),
+                        );
                     let alive = idle < DOWNLOAD_KEY_STALE_TTL;
                     if !alive {
                         stale.push((bvid.clone(), *page));

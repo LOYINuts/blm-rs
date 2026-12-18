@@ -9,6 +9,7 @@ use cpui::t;
 use reqwest::header::{COOKIE, HeaderMap, HeaderValue, ORIGIN, REFERER, USER_AGENT};
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
@@ -112,6 +113,10 @@ pub struct BiliClient {
     buvid_lock: Arc<Mutex<()>>,
     buvid_last_fail: Arc<Mutex<Option<Instant>>>,
     wbi_lock: Arc<Mutex<()>>,
+    // Incremented whenever auth cookies are replaced or cleared. Requests capture this before
+    // sending and discard their `Set-Cookie` absorption if it changed meanwhile, so an in-flight
+    // request from before a login/logout cannot resurrect stale auth cookies.
+    auth_gen: Arc<AtomicU64>,
 }
 
 impl BiliClient {
@@ -183,6 +188,7 @@ impl BiliClient {
             buvid_lock: Arc::new(Mutex::new(())),
             buvid_last_fail: Arc::new(Mutex::new(None)),
             wbi_lock: Arc::new(Mutex::new(())),
+            auth_gen: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -221,6 +227,7 @@ impl BiliClient {
     }
 
     pub fn replace_auth_cookies_sync(&self, new_cookies: HashMap<String, String>) {
+        self.auth_gen.fetch_add(1, Ordering::AcqRel);
         {
             let mut guard = self
                 .cookies
@@ -243,9 +250,11 @@ impl BiliClient {
         map.remove("bili_jct");
         map.remove("DedeUserID");
         map.remove("DedeUserID__ckMd5");
+        map.remove("sid");
     }
 
     pub fn clear_auth_cookies_sync(&self) {
+        self.auth_gen.fetch_add(1, Ordering::AcqRel);
         {
             let mut guard = self
                 .cookies
@@ -276,6 +285,7 @@ impl BiliClient {
         form: &[(&str, &str)],
     ) -> Result<reqwest::Response> {
         self.ensure_buvid().await;
+        let auth_gen = self.auth_gen.load(Ordering::Acquire);
         let cookie = self.cookie_header_sync();
         let mut req = self.http.post(url).form(form);
         if !cookie.is_empty() {
@@ -285,7 +295,7 @@ impl BiliClient {
             let detail = err.to_string();
             anyhow::anyhow!("{}", t!("err-bili-request-failed", err = detail.as_str()))
         })?;
-        self.absorb_set_cookies(&resp);
+        self.absorb_set_cookies(&resp, auth_gen);
         Ok(resp)
     }
 
@@ -304,6 +314,7 @@ impl BiliClient {
         referer: Option<&str>,
     ) -> Result<reqwest::Response> {
         self.ensure_buvid().await;
+        let auth_gen = self.auth_gen.load(Ordering::Acquire);
         let cookie = self.cookie_header_sync();
         let mut req = self.http.get(url);
         if !params.is_empty() {
@@ -319,29 +330,35 @@ impl BiliClient {
             let detail = err.to_string();
             anyhow::anyhow!("{}", t!("err-bili-request-failed", err = detail.as_str()))
         })?;
-        self.absorb_set_cookies(&resp);
+        self.absorb_set_cookies(&resp, auth_gen);
         Ok(resp)
     }
 
-    pub(crate) fn absorb_set_cookies(&self, resp: &reqwest::Response) {
+    pub(crate) fn absorb_set_cookies(&self, resp: &reqwest::Response, auth_gen: u64) {
         let updates = collect_set_cookies(resp);
-        if !updates.is_empty() {
-            let mut guard = self
-                .cookies
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for (k, v) in updates {
-                match v {
-                    Some(val) => {
-                        guard.map.insert(k, val);
-                    }
-                    None => {
-                        guard.map.remove(&k);
-                    }
+        if updates.is_empty() {
+            return;
+        }
+        let mut guard = self
+            .cookies
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Re-check under the cookie write lock: otherwise a concurrent login/logout can bump
+        // `auth_gen` and replace auth cookies between the check and the insert below.
+        if self.auth_gen.load(Ordering::Acquire) != auth_gen {
+            return;
+        }
+        for (k, v) in updates {
+            match v {
+                Some(val) => {
+                    guard.map.insert(k, val);
+                }
+                None => {
+                    guard.map.remove(&k);
                 }
             }
-            guard.rebuild_cache();
         }
+        guard.rebuild_cache();
     }
 
     fn has_both_buvids(&self) -> bool {
@@ -371,6 +388,7 @@ impl BiliClient {
             return;
         }
 
+        let auth_gen = self.auth_gen.load(Ordering::Acquire);
         let ok = if let Ok(resp) = self
             .http
             .get("https://api.bilibili.com/x/frontend/finger/spi")
@@ -380,7 +398,7 @@ impl BiliClient {
         {
             // `/finger/spi` also sets companion fingerprint cookies (such as `b_nut`) via
             // `Set-Cookie`; absorb them before consuming the response body.
-            self.absorb_set_cookies(&resp);
+            self.absorb_set_cookies(&resp, auth_gen);
             if let Ok(parsed) = resp.json::<SpiResp>().await
                 && let Some(data) = parsed.data
                 && let (Some(b3), Some(b4)) = (
@@ -424,12 +442,13 @@ impl BiliClient {
             req = req.header(COOKIE, cookie);
         }
 
+        let auth_gen = self.auth_gen.load(Ordering::Acquire);
         let resp = req.send().await.map_err(|err| {
             let detail = err.to_string();
             anyhow::anyhow!("{}", t!("err-bili-nav-request", err = detail.as_str()))
         })?;
         if absorb {
-            self.absorb_set_cookies(&resp);
+            self.absorb_set_cookies(&resp, auth_gen);
         }
         if !resp.status().is_success() {
             let status = resp.status().to_string();
@@ -510,7 +529,8 @@ impl BiliClient {
         Ok((user, keys))
     }
 
-    /// Probes `/x/web-interface/nav` with candidate cookies without mutating `self.cookies`.
+    /// Probes `/x/web-interface/nav` with candidate cookies without replacing auth cookies in
+    /// `self.cookies` (device fingerprint cookies may still be seeded by `ensure_buvid`).
     pub(crate) async fn verify_nav_cookies(
         &self,
         candidate: &HashMap<String, String>,
@@ -635,17 +655,27 @@ fn collect_set_cookies_at(
             continue;
         }
         // Evaluate deletion attributes before the value: expired cookies may carry a non-empty
-        // placeholder value and must still be removed.
-        let deletes = parts.any(|attr| {
+        // placeholder value and must still be removed. Positive `Max-Age` wins over `Expires`
+        // per RFC 6265 ordering.
+        let mut max_age_deletes: Option<bool> = None;
+        let mut expires_deletes: Option<bool> = None;
+        for attr in parts {
             let Some((ak, av)) = attr.split_once('=') else {
-                return false;
+                continue;
             };
             let ak = ak.trim();
             let av = av.trim();
-            (ak.eq_ignore_ascii_case("max-age") && av.parse::<i64>().is_ok_and(|n| n <= 0))
-                || (ak.eq_ignore_ascii_case("expires")
-                    && parse_http_date_unix(av).is_some_and(|ts| ts <= now_unix))
-        });
+            if ak.eq_ignore_ascii_case("max-age") {
+                if let Ok(seconds) = av.parse::<i64>() {
+                    max_age_deletes = Some(seconds <= 0);
+                }
+            } else if ak.eq_ignore_ascii_case("expires")
+                && let Some(ts) = parse_http_date_unix(av)
+            {
+                expires_deletes = Some(ts <= now_unix);
+            }
+        }
+        let deletes = max_age_deletes.or(expires_deletes).unwrap_or(false);
         if deletes {
             updates.push((k.to_string(), None));
         } else if !v.is_empty() && v != "\"\"" {
@@ -688,8 +718,15 @@ fn parse_http_date_unix(value: &str) -> Option<i64> {
         2 => 28,
         _ => 0,
     };
-    if clock.next().is_some()
-        || (parts.next().is_some() && parts.next().is_some())
+    if clock.next().is_some() {
+        return None;
+    }
+    match parts.next() {
+        Some(tz) if tz.eq_ignore_ascii_case("GMT") || tz.eq_ignore_ascii_case("UTC") => {}
+        Some(_) => return None,
+        None => {}
+    }
+    if parts.next().is_some()
         || !(1..=days_in_month).contains(&day)
         || !(1970..=9999).contains(&year)
         || !(0..=23).contains(&hour)
@@ -736,6 +773,8 @@ mod tests {
             parse_http_date_unix("Thu, 29 Feb 2024 00:00:00 GMT"),
             Some(1_709_164_800)
         );
+        // Only GMT/UTC is accepted; other zones are rejected rather than misread as UTC.
+        assert_eq!(parse_http_date_unix("Wed, 21 Oct 2015 07:28:00 PST"), None);
     }
 
     #[test]
@@ -778,6 +817,22 @@ mod tests {
             vec![("SESSDATA".to_string(), None)]
         );
         assert!(updates(&["SESSDATA=; Expires=Thu, 01 Jan 2099 00:00:00 GMT"], now).is_empty());
+        // A positive Max-Age overrides an already-expired Expires.
+        assert_eq!(
+            updates(
+                &["SESSDATA=fresh; Max-Age=3600; Expires=Wed, 21 Oct 2015 07:28:00 GMT"],
+                now
+            ),
+            vec![("SESSDATA".to_string(), Some("fresh".to_string()))]
+        );
+        // A non-positive Max-Age overrides a future Expires.
+        assert_eq!(
+            updates(
+                &["SESSDATA=old; Max-Age=0; Expires=Thu, 01 Jan 2099 00:00:00 GMT"],
+                now
+            ),
+            vec![("SESSDATA".to_string(), None)]
+        );
         assert_eq!(
             updates(&["SESSDATA=abc; Path=/"], now),
             vec![("SESSDATA".to_string(), Some("abc".to_string()))]

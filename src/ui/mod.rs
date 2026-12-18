@@ -71,6 +71,7 @@ const FULL_DIALOG_IDS: &[&str] = &[
     "create_playlist",
     "rename_playlist",
     "delete_playlist",
+    "remove_linked_track",
     "delete_download",
     "import_bili_fav",
     "export_bili_fav",
@@ -79,6 +80,8 @@ const FULL_DIALOG_IDS: &[&str] = &[
     "add_to_playlist",
     "lyric_match",
     "clear_history",
+    "clear_queue",
+    "logout_confirm",
     "unlink_bili_playlist",
 ];
 
@@ -131,8 +134,11 @@ pub struct BlmApp {
     pub(super) rename_playlist_draft: String,
     pub(super) rename_playlist_err: String,
     pub(super) delete_playlist_target: Option<(String, String)>,
+    pub(super) remove_linked_track_target: Option<(String, usize, String)>,
     pub(super) delete_download_target: Option<(String, String)>,
     pub(super) clear_history_confirm_open: bool,
+    pub(super) clear_queue_confirm_open: bool,
+    pub(super) logout_confirm_open: bool,
     pub(super) unlink_playlist_target: Option<(String, String)>,
     pub(super) import_fav_open: bool,
     pub(super) import_fav_err: String,
@@ -265,8 +271,11 @@ impl BlmApp {
             rename_playlist_draft: String::new(),
             rename_playlist_err: String::new(),
             delete_playlist_target: None,
+            remove_linked_track_target: None,
             delete_download_target: None,
             clear_history_confirm_open: false,
+            clear_queue_confirm_open: false,
+            logout_confirm_open: false,
             unlink_playlist_target: None,
             import_fav_open: false,
             import_fav_err: String::new(),
@@ -483,8 +492,11 @@ impl BlmApp {
             || self.create_playlist_open
             || self.rename_playlist_id.is_some()
             || self.delete_playlist_target.is_some()
+            || self.remove_linked_track_target.is_some()
             || self.delete_download_target.is_some()
             || self.clear_history_confirm_open
+            || self.clear_queue_confirm_open
+            || self.logout_confirm_open
             || self.unlink_playlist_target.is_some()
             || self.import_fav_open
             || self.export_bili_playlist.is_some()
@@ -498,38 +510,7 @@ impl BlmApp {
         self.mini_mode = !self.mini_mode;
         self.mini_expanded_for_close = false;
         if self.mini_mode {
-            // Dismiss transient dialogs so they cannot linger clipped inside mini mode
-            self.close_confirm_open = false;
-            self.create_playlist_open = false;
-            self.create_playlist_err.clear();
-            self.rename_playlist_id = None;
-            self.rename_playlist_draft.clear();
-            self.rename_playlist_err.clear();
-            self.delete_playlist_target = None;
-            self.delete_download_target = None;
-            self.clear_history_confirm_open = false;
-            self.unlink_playlist_target = None;
-            self.import_fav_open = false;
-            self.import_fav_err.clear();
-            self.export_bili_playlist = None;
-            self.export_bili_resume = None;
-            self.export_bili_err.clear();
-            self.export_bili_new_name.clear();
-            self.export_bili_target_fid = 0;
-            self.export_bili_target_fid_str = "0".to_string();
-            self.export_bili_private = false;
-            self.export_bili_link_after = true;
-            self.period_picker_open = false;
-            self.period_picker_year = None;
-            self.period_picker_jump.clear();
-            self.period_picker_err.clear();
-            self.state.close_login_modal();
-            self.login_method = LoginMethod::QrCode;
-            self.state.add_to_playlist_target = None;
-            self.dialog_new_playlist.clear();
-            self.dialog_add_playlist_err.clear();
-            self.state.lyric_manual_open = false;
-            self.pending_close_full_dialogs = true;
+            self.dismiss_all_modals();
             self.pending_resize = Some(self.mini_window_size());
         } else {
             let scale = self.state.ui_scale();
@@ -540,6 +521,45 @@ impl BlmApp {
             }
         }
         self.sync_tray_menu();
+    }
+
+    /// Dismisses transient full-window dialogs and schedules closing their CPUI dialog ids so
+    /// transitions like entering mini mode or prompting to quit never stack two modals.
+    fn dismiss_all_modals(&mut self) {
+        self.close_confirm_open = false;
+        self.create_playlist_open = false;
+        self.create_playlist_err.clear();
+        self.rename_playlist_id = None;
+        self.rename_playlist_draft.clear();
+        self.rename_playlist_err.clear();
+        self.delete_playlist_target = None;
+        self.remove_linked_track_target = None;
+        self.delete_download_target = None;
+        self.clear_history_confirm_open = false;
+        self.clear_queue_confirm_open = false;
+        self.logout_confirm_open = false;
+        self.unlink_playlist_target = None;
+        self.import_fav_open = false;
+        self.import_fav_err.clear();
+        self.export_bili_playlist = None;
+        self.export_bili_resume = None;
+        self.export_bili_err.clear();
+        self.export_bili_new_name.clear();
+        self.export_bili_target_fid = 0;
+        self.export_bili_target_fid_str = "0".to_string();
+        self.export_bili_private = false;
+        self.export_bili_link_after = true;
+        self.period_picker_open = false;
+        self.period_picker_year = None;
+        self.period_picker_jump.clear();
+        self.period_picker_err.clear();
+        self.state.close_login_modal();
+        self.login_method = LoginMethod::QrCode;
+        self.state.add_to_playlist_target = None;
+        self.dialog_new_playlist.clear();
+        self.dialog_add_playlist_err.clear();
+        self.state.lyric_manual_open = false;
+        self.pending_close_full_dialogs = true;
     }
 
     fn poll_file_dialogs(&mut self, ui: &mut Ui<'_>) {
@@ -641,6 +661,15 @@ impl BlmApp {
                     )
                     .icon(IconName::ListOrdered)
                     .badge(t!("video-pages-short", count = detail.pages.len() as i64));
+                } else if self.state.video_loading || self.state.video_error.is_some() {
+                    // Keep the entry reachable while loading or after a failure so the user can
+                    // return to the retry page instead of losing the sidebar item.
+                    ui.sidebar_item(
+                        &mut self.state.active_tab,
+                        NavTab::VideoDetail,
+                        t!("nav-video-detail"),
+                    )
+                    .icon(IconName::ListOrdered);
                 }
 
                 ui.sidebar_label(t!("nav-section-library"));
@@ -763,7 +792,8 @@ impl BlmApp {
             });
 
         if do_logout {
-            self.state.logout();
+            self.logout_confirm_open = true;
+            ui.open_dialog("logout_confirm");
         }
         if do_login {
             self.state.start_qr_login();
@@ -975,6 +1005,9 @@ impl App for BlmApp {
                 false
             }
             CloseAction::Ask => {
+                // Never stack the quit confirmation on top of another modal: close existing
+                // dialogs first, then ask.
+                self.dismiss_all_modals();
                 self.close_confirm_open = true;
                 self.close_dont_ask = false;
                 if self.mini_mode && !self.mini_expanded_for_close {
@@ -1039,14 +1072,19 @@ impl App for BlmApp {
             ui.request_repaint_after(delay);
         }
         if let Some((pl_id, pl_name)) = self.export_bili_resume.take() {
-            if self.state.user.is_some() && !self.state.qr_modal_open {
+            if self.state.qr_modal_open {
+                // Login still in progress: keep waiting for the user to finish.
+                self.export_bili_resume = Some((pl_id, pl_name));
+            } else if self.state.user.is_some() {
                 self.export_bili_err.clear();
                 self.export_bili_playlist = Some((pl_id, pl_name));
-            } else if !self.state.qr_modal_open {
-                // Login dialog was dismissed without signing in.
-            } else {
+            } else if self.state.persisted.cookies.contains_key("SESSDATA") {
+                // QR success closes the modal and saves cookies before the async nav check fills
+                // in `state.user`; keep the request pending across that one-frame gap instead of
+                // discarding it.
                 self.export_bili_resume = Some((pl_id, pl_name));
             }
+            // Otherwise the login dialog was dismissed without signing in; drop the request.
         }
 
         let bar_h = (PLAYER_BAR_BASE_HEIGHT * self.state.ui_scale()).round();

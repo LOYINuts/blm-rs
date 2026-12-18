@@ -205,11 +205,13 @@ impl BlmApp {
         let page = self.state.search_page;
         let results_len = self.state.search_results.len();
         let clean = self.state.persisted.settings.clean_titles;
+        let lang_zh = self.applied_lang_code.starts_with("zh");
 
         let mut submit_now = false;
         let mut quick_tag: Option<String> = None;
         let mut play_page = false;
         let mut goto_page: Option<u32> = None;
+        let mut retry_search = false;
         let mut list_action: Option<SearchListAction> = None;
 
         ui.column().fill().gap(14).children(|ui| {
@@ -283,7 +285,28 @@ impl BlmApp {
 
             ui.flow().w_fill().gap(8).children(|ui| {
                 ui.text(t!("search-quick-explore")).text_sm().muted();
-                for tag_msg in [
+                let quick_queries: [&str; 7] = if lang_zh {
+                    [
+                        "周杰伦 Live",
+                        "动漫 OST",
+                        "VOCALOID 洛天依",
+                        "翻唱 纯享",
+                        "纯音乐 轻音乐",
+                        "YOASOBI",
+                        "Lo-Fi Chill",
+                    ]
+                } else {
+                    [
+                        "Jay Chou Live",
+                        "Anime OST",
+                        "VOCALOID",
+                        "Acoustic Cover",
+                        "Instrumental",
+                        "YOASOBI",
+                        "Lo-Fi Chill",
+                    ]
+                };
+                for (tag_msg, query) in [
                     t!("search-quick-tag-0"),
                     t!("search-quick-tag-1"),
                     t!("search-quick-tag-2"),
@@ -291,9 +314,12 @@ impl BlmApp {
                     t!("search-quick-tag-4"),
                     t!("search-quick-tag-5"),
                     t!("search-quick-tag-6"),
-                ] {
+                ]
+                .into_iter()
+                .zip(quick_queries)
+                {
                     if ui.button(&tag_msg).outline().small().clicked() {
-                        quick_tag = Some(tag_msg.to_string());
+                        quick_tag = Some(query.to_string());
                     }
                 }
             });
@@ -303,6 +329,22 @@ impl BlmApp {
                     ui,
                     t!("search-loading", query = self.state.search_query.as_str()),
                 );
+            } else if self.state.search_error.is_some() {
+                ui.empty(t!("search-error-title"))
+                    .icon(IconName::Search)
+                    .description(t!("search-error-desc"));
+                if let Some(err) = self.state.search_error.as_deref() {
+                    ui.text(err).text_sm().muted();
+                }
+                if ui
+                    .button(t!("common-retry"))
+                    .outline()
+                    .small()
+                    .icon(IconName::Refresh)
+                    .clicked()
+                {
+                    retry_search = true;
+                }
             } else if results_len == 0 && self.state.search_query.is_empty() {
                 ui.empty(t!("search-empty-title"))
                     .icon(IconName::Search)
@@ -367,6 +409,11 @@ impl BlmApp {
             let q = self.state.search_query.clone();
             self.state.run_search(q, next_page);
         }
+        if retry_search {
+            let q = self.state.search_query.clone();
+            let page = self.state.search_page;
+            self.state.run_search(q, page);
+        }
         if let Some(act) = list_action {
             self.apply_search_list_action(ui, act, |st| &st.search_results);
         }
@@ -375,6 +422,28 @@ impl BlmApp {
     pub(super) fn render_video_detail_page(&mut self, ui: &mut Ui<'_>) {
         if self.state.video_loading {
             loading_spinner(ui, t!("video-loading"));
+            return;
+        }
+        if self.state.video_error.is_some() {
+            let mut retry_video = false;
+            ui.empty(t!("video-error-title"))
+                .icon(IconName::ListOrdered)
+                .description(t!("video-error-desc"));
+            if let Some(err) = self.state.video_error.as_deref() {
+                ui.text(err).text_sm().muted();
+            }
+            if ui
+                .button(t!("common-retry"))
+                .outline()
+                .small()
+                .icon(IconName::Refresh)
+                .clicked()
+            {
+                retry_video = true;
+            }
+            if retry_video && let Some(input) = self.state.video_retry_input.clone() {
+                self.state.load_video_detail(input, None);
+            }
             return;
         }
 
@@ -476,8 +545,13 @@ impl BlmApp {
         if queue_all {
             let tracks = self.state.selected_video_tracks.clone();
             let added = self.state.append_many_to_queue(&tracks);
-            self.state
-                .set_toast(t!("toast-queued-parts", count = added as i64).to_string());
+            if added == 0 {
+                self.state
+                    .set_toast(t!("toast-already-in-queue").to_string());
+            } else {
+                self.state
+                    .set_toast(t!("toast-queued-parts", count = added as i64).to_string());
+            }
         }
         if copied_bv && let Some(bvid) = self.state.selected_video.as_ref().map(|d| d.bvid.clone())
         {

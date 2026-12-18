@@ -862,7 +862,8 @@ impl BlmApp {
             self.state.cycle_repeat_mode();
         }
         if clear_queue {
-            self.state.clear_queue();
+            self.clear_queue_confirm_open = true;
+            ui.open_dialog("clear_queue");
         }
         if let Some(act) = list_action {
             self.apply_track_list_action(ui, act, &TrackListContext::Queue, |st| &st.queue);

@@ -460,12 +460,16 @@ impl BiliClient {
 
         let data = json
             .get("data")
+            .filter(|v| v.is_object())
             .with_context(|| t!("err-bili-missing-data").to_string())?;
         let bvid = data
             .get("bvid")
             .and_then(|v| v.as_str())
             .unwrap_or_default()
             .to_string();
+        if bvid.is_empty() {
+            bail!("{}", t!("err-bili-missing-data"));
+        }
         let aid = data.get("aid").and_then(|v| v.as_u64()).unwrap_or(0);
         let title = strip_html_tags(
             data.get("title")
@@ -515,12 +519,18 @@ impl BiliClient {
 
         if pages.is_empty() {
             let cid = data.get("cid").and_then(|v| v.as_u64()).unwrap_or(0);
+            if cid == 0 {
+                bail!("{}", t!("err-bili-missing-data"));
+            }
             pages.push(VideoPage {
                 cid,
                 page: 1,
                 part: title.clone(),
                 duration_secs,
             });
+        }
+        if pages.iter().all(|page| page.cid == 0) {
+            bail!("{}", t!("err-bili-missing-data"));
         }
 
         Ok(VideoDetail {
@@ -1115,7 +1125,9 @@ fn select_audio_stream(
             if let Some(pos) = aac.iter().position(|a| a.codec_id == 30232) {
                 Some(aac.remove(pos))
             } else if aac.len() >= 2 {
-                Some(aac.remove(aac.len() / 2))
+                // Pick the lower-middle stream so Standard stays below High even when only two
+                // AAC tiers are returned.
+                Some(aac.remove((aac.len() - 1) / 2))
             } else {
                 aac.pop()
             }
@@ -1376,7 +1388,17 @@ mod tests {
             30232
         );
         assert_eq!(
-            select_audio_stream(Some(flac), aacs, AudioQuality::Low)
+            select_audio_stream(Some(flac.clone()), aacs, AudioQuality::Low)
+                .unwrap()
+                .codec_id,
+            30216
+        );
+
+        // With only two AAC tiers and no 30232, Standard must pick the lower stream rather than
+        // the highest one.
+        let two = vec![mk(30216, 64_000, "64k"), mk(30280, 192_000, "192k")];
+        assert_eq!(
+            select_audio_stream(None, two, AudioQuality::Standard)
                 .unwrap()
                 .codec_id,
             30216

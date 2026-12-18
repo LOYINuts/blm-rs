@@ -122,7 +122,16 @@ pub fn extract_song_query(track: &Track, video_desc: Option<&str>) -> ExtractedS
             if desc_title.is_empty()
                 && let Some(val) = match_labeled_value(
                     line,
-                    &["歌名", "曲名", "歌曲", "原曲", "bgm", "song", "title"],
+                    &[
+                        "歌名",
+                        "曲名",
+                        "歌曲名",
+                        "歌曲",
+                        "原曲",
+                        "bgm",
+                        "song",
+                        "title",
+                    ],
                 )
             {
                 desc_title = strip_song_noise(&val);
@@ -132,6 +141,7 @@ pub fn extract_song_query(track: &Track, video_desc: Option<&str>) -> ExtractedS
                     line,
                     &[
                         "歌手/乐队",
+                        "歌手名",
                         "原唱",
                         "歌手",
                         "演唱",
@@ -608,9 +618,7 @@ async fn search_lrclib(http: &reqwest::Client, query: &str) -> Result<Vec<LyricC
         let detail = err.to_string();
         anyhow::anyhow!("{}", t!("err-lyric-lrclib-invalid", err = detail.as_str()))
     };
-    let body = read_body_capped(resp, MAX_LYRIC_JSON_BYTES)
-        .await
-        .map_err(|err| invalid(&err))?;
+    let body = read_body_capped(resp, MAX_LYRIC_JSON_BYTES).await?;
     let arr: Vec<serde_json::Value> = serde_json::from_slice(&body).map_err(|err| invalid(&err))?;
     let mut out = Vec::new();
     for item in arr.into_iter().take(10) {
@@ -700,9 +708,7 @@ async fn netease_get_json(
         let detail = err.to_string();
         anyhow::anyhow!("{}", t!("err-lyric-netease-invalid", err = detail.as_str()))
     };
-    let body = read_body_capped(resp, MAX_LYRIC_JSON_BYTES)
-        .await
-        .map_err(|err| invalid(&err))?;
+    let body = read_body_capped(resp, MAX_LYRIC_JSON_BYTES).await?;
     let json: serde_json::Value = serde_json::from_slice(&body).map_err(|err| invalid(&err))?;
     if let Some(code) = json.get("code").and_then(|v| v.as_i64())
         && code != 200
