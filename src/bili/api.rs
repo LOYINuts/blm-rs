@@ -460,12 +460,16 @@ impl BiliClient {
 
         let data = json
             .get("data")
+            .filter(|v| v.is_object())
             .with_context(|| t!("err-bili-missing-data").to_string())?;
         let bvid = data
             .get("bvid")
             .and_then(|v| v.as_str())
             .unwrap_or_default()
             .to_string();
+        if bvid.is_empty() {
+            bail!("{}", t!("err-bili-missing-data"));
+        }
         let aid = data.get("aid").and_then(|v| v.as_u64()).unwrap_or(0);
         let title = strip_html_tags(
             data.get("title")
@@ -515,12 +519,18 @@ impl BiliClient {
 
         if pages.is_empty() {
             let cid = data.get("cid").and_then(|v| v.as_u64()).unwrap_or(0);
+            if cid == 0 {
+                bail!("{}", t!("err-bili-missing-data"));
+            }
             pages.push(VideoPage {
                 cid,
                 page: 1,
                 part: title.clone(),
                 duration_secs,
             });
+        }
+        if pages.iter().all(|page| page.cid == 0) {
+            bail!("{}", t!("err-bili-missing-data"));
         }
 
         Ok(VideoDetail {
