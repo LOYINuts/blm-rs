@@ -19,7 +19,7 @@ bytes = "1"
 directories = "6"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 md5 = "0.7"
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 rand = "0.10"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["deflate", "form", "gzip", "json", "native-tls", "query", "stream"] }
