@@ -153,6 +153,7 @@ pub enum AsyncEvent {
         result: Result<(String, Vec<Track>), String>,
     },
     FavDealFinished {
+        auth_epoch: u64,
         added: bool,
         result: Result<(), String>,
     },
@@ -2745,6 +2746,7 @@ impl AppState {
         }
         let bili = self.bili.clone();
         let tx = self.evt_tx.clone();
+        let auth_epoch = self.auth_epoch;
         self.rt.spawn(async move {
             let res = async {
                 let resolved_aid = bili.resolve_track_aid(&bvid, aid).await?;
@@ -2754,6 +2756,7 @@ impl AppState {
             .await
             .map_err(|e| e.to_string());
             tx.send(AsyncEvent::FavDealFinished {
+                auth_epoch,
                 added: add,
                 result: res,
             });
@@ -3523,18 +3526,27 @@ impl AppState {
                         Err(err) => self.set_toast(err),
                     }
                 }
-                AsyncEvent::FavDealFinished { added, result } => match result {
-                    Ok(()) => {
-                        let msg = if added {
-                            t!("toast-bili-deal-added").to_string()
-                        } else {
-                            t!("toast-bili-deal-removed").to_string()
-                        };
-                        self.set_toast(msg);
-                        self.refresh_own_fav_folders_silent();
+                AsyncEvent::FavDealFinished {
+                    auth_epoch,
+                    added,
+                    result,
+                } => {
+                    if auth_epoch != self.auth_epoch {
+                        continue;
                     }
-                    Err(err) => self.set_toast(err),
-                },
+                    match result {
+                        Ok(()) => {
+                            let msg = if added {
+                                t!("toast-bili-deal-added").to_string()
+                            } else {
+                                t!("toast-bili-deal-removed").to_string()
+                            };
+                            self.set_toast(msg);
+                            self.refresh_own_fav_folders_silent();
+                        }
+                        Err(err) => self.set_toast(err),
+                    }
+                }
                 AsyncEvent::PlaylistExportedToBili {
                     auth_epoch,
                     playlist_id,
