@@ -873,6 +873,30 @@ impl BlmApp {
             TrackListAction::RemoveQueue(idx) => self.state.remove_queue_index(idx),
             TrackListAction::RemovePlaylist(idx) => {
                 if let TrackListContext::Playlist(pl_id) = ctx {
+                    let pl_id: &str = pl_id;
+                    let linked = self
+                        .state
+                        .persisted
+                        .playlists
+                        .iter()
+                        .find(|p| p.id == pl_id)
+                        .is_some_and(|p| p.linked_fav_id.is_some());
+                    if linked {
+                        let title = self
+                            .state
+                            .persisted
+                            .playlists
+                            .iter()
+                            .find(|p| p.id == pl_id)
+                            .and_then(|p| p.tracks.get(idx))
+                            .map(|t| t.title.clone());
+                        if let Some(title) = title {
+                            // Removing from a linked playlist also deletes the video from the
+                            // user's Bilibili favorite folder; confirm before doing that.
+                            self.remove_linked_track_target = Some((pl_id.to_string(), idx, title));
+                            return;
+                        }
+                    }
                     self.state.remove_track_from_playlist(pl_id, idx);
                 }
             }

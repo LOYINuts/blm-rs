@@ -202,6 +202,7 @@ impl BlmApp {
         self.render_clear_queue_confirm_dialog(ui);
         self.render_logout_confirm_dialog(ui);
         self.render_unlink_bili_confirm_dialog(ui);
+        self.render_remove_linked_track_dialog(ui);
         self.render_import_fav_dialog(ui);
         self.render_login_dialog(ui);
         self.render_add_to_playlist_dialog(ui);
@@ -304,6 +305,27 @@ impl BlmApp {
         }
         if clear_target {
             self.unlink_playlist_target = None;
+        }
+    }
+
+    fn render_remove_linked_track_dialog(&mut self, ui: &mut Ui<'_>) {
+        let Some((pl_id, idx, title)) = self.remove_linked_track_target.clone() else {
+            return;
+        };
+        let confirmed = ui
+            .alert_dialog(
+                "remove_linked_track",
+                t!("dialog-remove-linked-track-title"),
+            )
+            .description(t!("dialog-remove-linked-track-desc", name = title.as_str()))
+            .confirm(t!("common-remove"))
+            .danger()
+            .confirmed();
+        if confirmed {
+            self.state.remove_track_from_playlist(&pl_id, idx);
+            self.remove_linked_track_target = None;
+        } else if !ui.is_dialog_open("remove_linked_track") {
+            self.remove_linked_track_target = None;
         }
     }
 
@@ -532,8 +554,18 @@ impl BlmApp {
                                                 .size(208, 208);
                                         });
                                 } else {
+                                    let fetching = self.state.qr_session.is_none()
+                                        && self.state.qr_status_text
+                                            == t!("status-qr-fetching").to_string();
                                     ui.column().size(208, 208).center().children(|ui| {
-                                        ui.spinner();
+                                        if fetching {
+                                            ui.spinner();
+                                        } else {
+                                            // Expired/failed codes have no session; show a retry
+                                            // placeholder instead of an endless spinner.
+                                            ui.empty(t!("dialog-login-refresh-qr"))
+                                                .icon(IconName::Refresh);
+                                        }
                                     });
                                 }
 
@@ -1305,9 +1337,12 @@ impl BlmApp {
                                     .justify_between()
                                     .gap(8)
                                     .children(|ui| {
-                                        ui.text(t!("dialog-export-bili-no-folders"))
-                                            .text_sm()
-                                            .muted();
+                                        let label = if folders_loading {
+                                            t!("dialog-export-bili-loading-folders")
+                                        } else {
+                                            t!("dialog-export-bili-no-folders")
+                                        };
+                                        ui.text(label).text_sm().muted();
                                         if ui
                                             .button(t!("dialog-export-bili-refresh-btn"))
                                             .outline()
@@ -1366,6 +1401,7 @@ impl BlmApp {
                             .button(t!("dialog-export-bili-submit"))
                             .primary()
                             .icon(IconName::Upload)
+                            .loading(self.state.fav_syncing)
                             .disabled(submit_disabled)
                             .clicked()
                             && !submit_disabled

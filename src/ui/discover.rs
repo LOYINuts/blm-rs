@@ -205,6 +205,7 @@ impl BlmApp {
         let page = self.state.search_page;
         let results_len = self.state.search_results.len();
         let clean = self.state.persisted.settings.clean_titles;
+        let lang_zh = self.applied_lang_code.starts_with("zh");
 
         let mut submit_now = false;
         let mut quick_tag: Option<String> = None;
@@ -284,15 +285,39 @@ impl BlmApp {
 
             ui.flow().w_fill().gap(8).children(|ui| {
                 ui.text(t!("search-quick-explore")).text_sm().muted();
+                let quick_queries: [&str; 7] = if lang_zh {
+                    [
+                        "周杰伦 Live",
+                        "动漫 OST",
+                        "VOCALOID 洛天依",
+                        "翻唱 纯享",
+                        "纯音乐 轻音乐",
+                        "YOASOBI",
+                        "Lo-Fi Chill",
+                    ]
+                } else {
+                    [
+                        "Jay Chou Live",
+                        "Anime OST",
+                        "VOCALOID",
+                        "Acoustic Cover",
+                        "Instrumental",
+                        "YOASOBI",
+                        "Lo-Fi Chill",
+                    ]
+                };
                 for (tag_msg, query) in [
-                    (t!("search-quick-tag-0"), "周杰伦 Live"),
-                    (t!("search-quick-tag-1"), "动漫 OST"),
-                    (t!("search-quick-tag-2"), "VOCALOID 洛天依"),
-                    (t!("search-quick-tag-3"), "翻唱 纯享"),
-                    (t!("search-quick-tag-4"), "纯音乐 轻音乐"),
-                    (t!("search-quick-tag-5"), "YOASOBI"),
-                    (t!("search-quick-tag-6"), "Lo-Fi Chill"),
-                ] {
+                    t!("search-quick-tag-0"),
+                    t!("search-quick-tag-1"),
+                    t!("search-quick-tag-2"),
+                    t!("search-quick-tag-3"),
+                    t!("search-quick-tag-4"),
+                    t!("search-quick-tag-5"),
+                    t!("search-quick-tag-6"),
+                ]
+                .into_iter()
+                .zip(quick_queries)
+                {
                     if ui.button(&tag_msg).outline().small().clicked() {
                         quick_tag = Some(query.to_string());
                     }
@@ -520,8 +545,13 @@ impl BlmApp {
         if queue_all {
             let tracks = self.state.selected_video_tracks.clone();
             let added = self.state.append_many_to_queue(&tracks);
-            self.state
-                .set_toast(t!("toast-queued-parts", count = added as i64).to_string());
+            if added == 0 {
+                self.state
+                    .set_toast(t!("toast-already-in-queue").to_string());
+            } else {
+                self.state
+                    .set_toast(t!("toast-queued-parts", count = added as i64).to_string());
+            }
         }
         if copied_bv && let Some(bvid) = self.state.selected_video.as_ref().map(|d| d.bvid.clone())
         {
