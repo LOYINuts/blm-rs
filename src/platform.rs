@@ -99,10 +99,24 @@ fn run_cmd_utf8_with_timeout(mut cmd: Command, timeout: std::time::Duration) -> 
 
     cmd.stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = cmd.spawn().ok()?;
-    let stdout = child.stdout.take()?;
+    let mut stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.take(256 * 1024).read_to_end(&mut buf);
+        const MAX_KEEP: usize = 256 * 1024;
+        let mut buf = Vec::with_capacity(64 * 1024);
+        let mut chunk = [0u8; 8192];
+        loop {
+            match stdout.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if buf.len() < MAX_KEEP {
+                        let keep = n.min(MAX_KEEP - buf.len());
+                        buf.extend_from_slice(&chunk[..keep]);
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
         buf
     });
 
@@ -191,6 +205,18 @@ pub fn list_system_fonts() -> Vec<String> {
                 "Helvetica Neue",
                 "SF Pro",
                 "Menlo",
+            ] {
+                set.insert(fallback.to_string());
+            }
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if set.is_empty() {
+            for fallback in [
+                "Noto Sans",
+                "Noto Sans CJK SC",
+                "DejaVu Sans",
+                "Liberation Sans",
+                "WenQuanYi Micro Hei",
             ] {
                 set.insert(fallback.to_string());
             }
