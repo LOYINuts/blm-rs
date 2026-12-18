@@ -335,27 +335,30 @@ impl BiliClient {
     }
 
     pub(crate) fn absorb_set_cookies(&self, resp: &reqwest::Response, auth_gen: u64) {
+        let updates = collect_set_cookies(resp);
+        if updates.is_empty() {
+            return;
+        }
+        let mut guard = self
+            .cookies
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Re-check under the cookie write lock: otherwise a concurrent login/logout can bump
+        // `auth_gen` and replace auth cookies between the check and the insert below.
         if self.auth_gen.load(Ordering::Acquire) != auth_gen {
             return;
         }
-        let updates = collect_set_cookies(resp);
-        if !updates.is_empty() {
-            let mut guard = self
-                .cookies
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for (k, v) in updates {
-                match v {
-                    Some(val) => {
-                        guard.map.insert(k, val);
-                    }
-                    None => {
-                        guard.map.remove(&k);
-                    }
+        for (k, v) in updates {
+            match v {
+                Some(val) => {
+                    guard.map.insert(k, val);
+                }
+                None => {
+                    guard.map.remove(&k);
                 }
             }
-            guard.rebuild_cache();
         }
+        guard.rebuild_cache();
     }
 
     fn has_both_buvids(&self) -> bool {
