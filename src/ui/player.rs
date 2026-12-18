@@ -102,6 +102,7 @@ impl BlmApp {
             && (!is_loaded || preview_key != snap_key)
         {
             self.seek_preview = None;
+            self.progress_pressed = false;
         }
         let max_slider = duration.max(1.0);
         let mut slider_pos = self
@@ -129,19 +130,26 @@ impl BlmApp {
                 .disabled(!is_loaded || duration <= 0.5)
                 .w_fill()
                 .response();
-            if slider_resp.changed() {
-                if is_loaded {
-                    match self.seek_preview {
-                        Some((ref k, ref mut p)) if k == snap_key => *p = slider_pos,
-                        _ => self.seek_preview = Some((snap_key.to_string(), slider_pos)),
-                    }
-                    if duration > 0.5 && self.last_seek_sent.elapsed() >= Duration::from_millis(100)
-                    {
-                        self.last_seek_sent = Instant::now();
-                        self.state.audio.seek(slider_pos);
-                    }
+            let pressed = slider_resp.pressed();
+            if slider_resp.changed() && is_loaded {
+                match self.seek_preview {
+                    Some((ref k, ref mut p)) if k == snap_key => *p = slider_pos,
+                    _ => self.seek_preview = Some((snap_key.to_string(), slider_pos)),
                 }
-            } else if !slider_resp.pressed()
+                // Only scrub the audio live while actively dragging. The initial
+                // press just records the preview, so a plain click results in a
+                // single seek on release instead of the press-then-release double
+                // seek that audibly replayed a short slice.
+                if pressed
+                    && self.progress_pressed
+                    && duration > 0.5
+                    && self.last_seek_sent.elapsed() >= Duration::from_millis(100)
+                {
+                    self.last_seek_sent = Instant::now();
+                    self.state.audio.seek(slider_pos);
+                }
+            }
+            if !pressed
                 && let Some((preview_key, final_pos)) = self.seek_preview.take()
                 && duration > 0.5
                 && is_loaded
@@ -151,6 +159,7 @@ impl BlmApp {
                 let target = final_pos.min((duration - 0.25).max(0.0));
                 self.state.audio.seek(target);
             }
+            self.progress_pressed = pressed;
 
             ui.text(DisplayDuration(duration as u64))
                 .text_size(12)
