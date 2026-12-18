@@ -2,14 +2,14 @@
 
 ## Setup
 
-- Rust 2024（Windows 使用 `stable-x86_64-pc-windows-gnu` + MinGW，Linux 需安装 README 列出的 ALSA/GTK/XKB/SSL 开发包，macOS 使用默认稳定工具链）。
+- Rust 2024（Windows 使用 `stable-x86_64-pc-windows-gnu` + MinGW，Linux 需安装 README 列出的 ALSA/GTK/XKB/SSL 开发包）。
 - 克隆后运行初始化脚本，启用仓库本地 Git 钩子与提交模板：
 
 ```powershell
 .\scripts\setup.ps1
 ```
 
-Linux / macOS：
+Linux：
 
 ```bash
 bash scripts/setup.sh
@@ -30,7 +30,7 @@ git config commit.template .gitmessage
 .\scripts\check.ps1
 ```
 
-Linux / macOS：
+Linux：
 
 ```bash
 bash scripts/check.sh
@@ -45,7 +45,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-CI 还会在 Windows GNU、Linux x64、macOS Apple Silicon 上执行 `cargo build --locked --release`，并运行 `cargo audit` 安全检查。
+CI 在 Linux x64 上执行格式化、Clippy 与测试，在 Windows GNU 上验证构建，并运行 `cargo audit` 安全检查。
 
 ## Branch & Pull Request Workflow
 
@@ -94,5 +94,5 @@ git tag -a v0.1.0 -m "Release v0.1.0"
 git push origin v0.1.0
 ```
 
-- 推送 `v*` 标签后由 GitHub Actions 自动构建 Windows/Linux/macOS 产物，生成 `SHA256SUMS.txt`，并通过 GitHub Releases 自动生成发布说明。
+- 推送 `v*` 标签后由 GitHub Actions 自动构建 Windows/Linux 产物，生成 `SHA256SUMS.txt`，并通过 GitHub Releases 自动生成发布说明。
 - 发布说明统一使用 GitHub Release Notes，不再维护单独的变更日志文件。

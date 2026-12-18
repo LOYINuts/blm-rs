@@ -24,7 +24,7 @@ blm-rs 是一个用 Rust 编写的 B 站桌面音乐播放器，界面使用 [CP
 
 ### 桌面体验
 
-支持置顶迷你播放器、系统托盘和全局快捷键：`Space` 播放/暂停、`Ctrl+[/]` 上一首/下一首、`Ctrl+M` 静音、`Ctrl+F` 搜索、`Ctrl+L` 桌面歌词、`Ctrl+Shift+M` 迷你模式、`Ctrl+,` 设置（macOS 使用 `Cmd`）。
+支持置顶迷你播放器、系统托盘和全局快捷键：`Space` 播放/暂停、`Ctrl+[/]` 上一首/下一首、`Ctrl+M` 静音、`Ctrl+F` 搜索、`Ctrl+L` 桌面歌词、`Ctrl+Shift+M` 迷你模式、`Ctrl+,` 设置。
 
 界面提供 6 套浅色/深色主题、字号与系统字体设置，以及中英文切换。安装版的数据保存在系统应用目录；便携版在程序旁存在 `blm-data/`，或带有 `.portable` / `portable` 标记且目录可写时启用，所有数据都会保存在程序旁。Windows 便携版的 `auth.json` 会绑定当前系统用户加密，换机使用需要重新扫码登录。
 
@@ -35,7 +35,6 @@ blm-rs 是一个用 Rust 编写的 B 站桌面音乐播放器，界面使用 [CP
   ```bash
   sudo apt install libasound2-dev libgtk-3-dev libayatana-appindicator3-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libx11-xcb-dev libssl-dev pkg-config
   ```
-- **macOS**：安装 Xcode Command Line Tools 即可。
 
 克隆后先运行初始化脚本，启用仓库里的 Git 钩子和提交模板：
 
@@ -43,7 +42,7 @@ blm-rs 是一个用 Rust 编写的 B 站桌面音乐播放器，界面使用 [CP
 .\scripts\setup.ps1
 ```
 
-Linux / macOS 使用 `bash scripts/setup.sh`。
+Linux 使用 `bash scripts/setup.sh`。
 
 本地检查脚本会执行格式化检查、Clippy 和测试；需要手动运行时可以执行 `cargo build --locked --release`：
 
@@ -51,7 +50,7 @@ Linux / macOS 使用 `bash scripts/setup.sh`。
 .\scripts\check.ps1
 ```
 
-Linux / macOS 使用 `bash scripts/check.sh`。CI 会在 Windows GNU、Linux x64 和 macOS Apple Silicon 上分别运行格式化、Clippy、测试与 release 构建，并额外执行 `cargo audit`。
+Linux 使用 `bash scripts/check.sh`。CI 会在 Linux x64 上运行格式化、Clippy 和测试，并在 Windows GNU 上验证构建，同时执行 `cargo audit`。
 
 需要联调真实 B 站接口和音频解码时：
 
