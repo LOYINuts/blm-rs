@@ -42,7 +42,6 @@ $payload = @{
                 required_status_checks               = @(
                     @{ context = "Build & Test (Windows GNU)" },
                     @{ context = "Build & Test (Linux x64)" },
-                    @{ context = "Build & Test (macOS Apple Silicon)" },
                     @{ context = "Security Audit" },
                     @{ context = "Commit Messages" }
                 )
