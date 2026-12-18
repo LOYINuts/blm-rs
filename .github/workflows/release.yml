@@ -56,7 +56,7 @@ jobs:
 
   build-macos:
     name: Package macOS (${{ matrix.arch }})
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     strategy:
       matrix:
         include:
