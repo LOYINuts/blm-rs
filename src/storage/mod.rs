@@ -2312,8 +2312,12 @@ mod tests {
             .cookies
             .insert("buvid3".to_string(), "fresh".to_string());
         storage.save_masked(&fresh, SaveMask::all()).unwrap();
-        for (path, _) in &files {
-            assert!(path.exists());
+        for (path, name) in &files {
+            if *name == "auth.json" {
+                assert!(auth_persisted(&storage));
+            } else {
+                assert!(path.exists());
+            }
         }
         for backup in &backups {
             let name = backup.file_name().unwrap().to_string_lossy();
