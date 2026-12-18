@@ -1,7 +1,7 @@
 //! Application state, async event loop, playback orchestration, and progress persistence.
 
 use cpui::t;
-use rand::Rng;
+use rand::RngExt;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::PathBuf;
