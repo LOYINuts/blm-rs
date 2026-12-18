@@ -1349,7 +1349,9 @@ impl BlmApp {
                                             .small()
                                             .icon(IconName::Refresh)
                                             .loading(folders_loading)
+                                            .disabled(folders_loading)
                                             .clicked()
+                                            && !folders_loading
                                         {
                                             refresh_folders = true;
                                         }

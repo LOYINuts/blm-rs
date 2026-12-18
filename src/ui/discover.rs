@@ -231,7 +231,7 @@ impl BlmApp {
                     ui.focus(&search_resp);
                 }
 
-                if search_resp.submitted() {
+                if search_resp.submitted() && !loading {
                     submit_now = true;
                 }
                 if ui
@@ -239,7 +239,9 @@ impl BlmApp {
                     .primary()
                     .icon(IconName::Search)
                     .loading(loading)
+                    .disabled(loading)
                     .clicked()
+                    && !loading
                 {
                     submit_now = true;
                 }
@@ -262,13 +264,15 @@ impl BlmApp {
                             ))
                             .truncate()
                             .w_fill();
-                            ui.text(t!(
-                                "search-subtitle-results",
-                                page = page as i64,
-                                count = results_len as i64
-                            ))
-                            .text_sm()
-                            .muted();
+                            if !(loading && results_len == 0) {
+                                ui.text(t!(
+                                    "search-subtitle-results",
+                                    page = page as i64,
+                                    count = results_len as i64
+                                ))
+                                .text_sm()
+                                .muted();
+                            }
                         }
                     });
 

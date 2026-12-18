@@ -1078,7 +1078,7 @@ impl App for BlmApp {
             } else if self.state.user.is_some() {
                 self.export_bili_err.clear();
                 self.export_bili_playlist = Some((pl_id, pl_name));
-            } else if self.state.persisted.cookies.contains_key("SESSDATA") {
+            } else if self.state.nav_check_pending {
                 // QR success closes the modal and saves cookies before the async nav check fills
                 // in `state.user`; keep the request pending across that one-frame gap instead of
                 // discarding it.

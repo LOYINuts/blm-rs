@@ -109,19 +109,67 @@ enum NowPlayingAction {
 impl BlmApp {
     pub(super) fn render_now_playing_page(&mut self, ui: &mut Ui<'_>) {
         if self.state.current_track.is_none() {
-            ui.empty(t!("now-playing-empty-title"))
-                .icon(IconName::Headphones)
-                .description(t!("now-playing-empty-desc"))
-                .children(|ui| {
-                    if ui
-                        .button(t!("now-playing-go-discover"))
-                        .primary()
-                        .icon(IconName::Compass)
-                        .clicked()
-                    {
-                        self.state.active_tab = NavTab::Discover;
-                    }
+            let queue_empty = self.state.queue.is_empty();
+            let clean = self.state.persisted.settings.clean_titles;
+            let mut go_discover = false;
+            let mut start_queue = false;
+            let mut queue_action = None;
+            ui.column().fill().gap(14).children(|ui| {
+                ui.card().children(|ui| {
+                    ui.row()
+                        .w_fill()
+                        .gap(12)
+                        .items_center()
+                        .justify_between()
+                        .flex_wrap()
+                        .children(|ui| {
+                            ui.column().min_w(220).gap(3).children(|ui| {
+                                ui.text(t!("now-playing-empty-title")).font_semibold();
+                                ui.text(t!("now-playing-empty-desc")).text_sm().muted();
+                            });
+                            ui.row().gap(8).children(|ui| {
+                                if !queue_empty
+                                    && ui
+                                        .button(t!("common-play-all"))
+                                        .primary()
+                                        .icon(IconName::Play)
+                                        .clicked()
+                                {
+                                    start_queue = true;
+                                }
+                                if ui
+                                    .button(t!("now-playing-go-discover"))
+                                    .outline()
+                                    .icon(IconName::Compass)
+                                    .clicked()
+                                {
+                                    go_discover = true;
+                                }
+                            });
+                        });
                 });
+                if !queue_empty {
+                    ui.card().fill().children(|ui| {
+                        queue_action = render_track_list(
+                            &self.state,
+                            ui,
+                            &self.state.queue,
+                            clean,
+                            &TrackListContext::Queue,
+                            None,
+                        );
+                    });
+                }
+            });
+            if start_queue {
+                self.state.play_queue_index(0);
+            }
+            if go_discover {
+                self.state.active_tab = NavTab::Discover;
+            }
+            if let Some(action) = queue_action {
+                self.apply_track_list_action(ui, action, &TrackListContext::Queue, |st| &st.queue);
+            }
             return;
         }
 

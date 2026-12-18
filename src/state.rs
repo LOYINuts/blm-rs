@@ -300,6 +300,10 @@ pub struct AppState {
     pub cookie_login_input: String,
     pub cookie_login_busy: bool,
     pub cookie_login_status: String,
+    /// True while an async nav-user check is in flight (used to bridge the QR success frame gap).
+    pub nav_check_pending: bool,
+    login_retry_at: Option<Instant>,
+    login_retry_attempts: u32,
 
     pub pending_toasts: Vec<String>,
     pub muted: bool,
@@ -849,6 +853,9 @@ impl AppState {
             cookie_login_input: String::new(),
             cookie_login_busy: false,
             cookie_login_status: String::new(),
+            nav_check_pending: false,
+            login_retry_at: None,
+            login_retry_attempts: 0,
             pending_toasts: Vec::new(),
             muted: initial_vol <= 0.001,
             pre_mute_volume: if initial_vol > 0.001 {
@@ -1249,6 +1256,8 @@ impl AppState {
     }
 
     pub fn check_login_status(&mut self) {
+        self.nav_check_pending = true;
+        self.login_retry_at = None;
         let epoch = self.auth_epoch;
         let bili = self.bili.clone();
         let tx = self.evt_tx.clone();
@@ -1265,6 +1274,9 @@ impl AppState {
     }
 
     pub fn submit_search(&mut self) {
+        if self.search_loading {
+            return;
+        }
         let query = self.search_input.trim().to_string();
         if query.is_empty() {
             self.set_toast(t!("toast-search-empty").to_string());
@@ -1441,6 +1453,28 @@ impl AppState {
         self.queue.clear();
         self.current_index = None;
         self.pending_next_index = None;
+        // Clearing the queue also stops the current playback: leaving audio running with an
+        // empty queue makes the transport controls appear enabled but inert.
+        self.playback_request_id = self.playback_request_id.wrapping_add(1);
+        self.active_playback_req
+            .store(self.playback_request_id, Ordering::Release);
+        self.audio.stop();
+        self.audio_snap.track_key = None;
+        self.audio_snap.is_playing = false;
+        self.audio_snap.is_loaded = false;
+        self.audio_snap.position_secs = 0.0;
+        self.audio_snap.duration_secs = 0.0;
+        self.loading_track = false;
+        self.current_track = None;
+        self.current_quality_label.clear();
+        self.current_local_path = None;
+        self.flush_pending_removals();
+        self.lyric_request_id = self.lyric_request_id.wrapping_add(1);
+        self.lyric_status = LyricStatus::Idle;
+        self.lyric_previous_status = None;
+        self.lyric_candidates.clear();
+        self.lyric_searching = false;
+        self.current_lyric_offset_cached = 0.0;
         self.set_toast(t!("toast-queue-cleared").to_string());
     }
 
@@ -1455,7 +1489,12 @@ impl AppState {
         let link_folder =
             self.user.is_some() && self.bili_own_fav_folders.iter().any(|f| f.id == folder_id);
         let id_str = folder_id.to_string();
-        self.set_toast(t!("toast-fav-importing", id = id_str.as_str()).to_string());
+        let toast = if link_folder {
+            t!("toast-fav-importing-own", id = id_str.as_str())
+        } else {
+            t!("toast-fav-importing", id = id_str.as_str())
+        };
+        self.set_toast(toast.to_string());
         let bili = self.bili.clone();
         let tx = self.evt_tx.clone();
         self.rt.spawn(async move {
@@ -1673,6 +1712,11 @@ impl AppState {
         self.active_playback_req.store(req_id, Ordering::Release);
         // Stop any currently playing track immediately instead of overlapping while buffering.
         self.audio.stop();
+        // Consume any finished_seq bump from the previous track before this load can fail, so a
+        // stale snapshot cannot be mistaken for the new track ending naturally.
+        let snap = self.audio.snapshot();
+        self.last_finished_seq = snap.finished_seq;
+        self.expected_audio_load_seq = snap.load_seq;
         self.audio_snap.track_key = None;
         self.audio_snap.is_playing = false;
         self.audio_snap.is_loaded = false;
@@ -2468,14 +2512,26 @@ impl AppState {
             return;
         }
         let next_idx = match self.persisted.settings.repeat_mode {
-            RepeatMode::Shuffle if self.queue.len() > 1 => {
-                let mut rng = rand::rng();
-                let cur = self.current_index.unwrap_or(0);
-                let mut pick = rng.random_range(0..self.queue.len());
-                if pick == cur {
-                    pick = (pick + 1) % self.queue.len();
+            RepeatMode::Shuffle => {
+                if self.current_index.is_none()
+                    && let Some(idx) = self
+                        .pending_next_index
+                        .take()
+                        .filter(|&n| n < self.queue.len())
+                {
+                    idx
+                } else if self.queue.len() > 1 {
+                    let mut rng = rand::rng();
+                    let mut pick = rng.random_range(0..self.queue.len());
+                    if let Some(cur) = self.current_index
+                        && pick == cur
+                    {
+                        pick = (pick + 1) % self.queue.len();
+                    }
+                    pick
+                } else {
+                    0
                 }
-                pick
             }
             _ => match self.current_index {
                 Some(i) => (i + 1) % self.queue.len(),
@@ -2602,10 +2658,14 @@ impl AppState {
             self.fav_index.get(&bvid.to_ascii_lowercase())
         };
         entries.is_some_and(|list| {
-            cid == 0
-                || list
-                    .iter()
-                    .any(|&(p, c)| c == cid || (c == 0 && p == page.max(1)))
+            let page = page.max(1);
+            list.iter().any(|&(p, c)| {
+                if cid > 0 {
+                    c == cid || (c == 0 && p == page)
+                } else {
+                    p == page
+                }
+            })
         })
     }
 
@@ -2613,17 +2673,9 @@ impl AppState {
         let mut removed_any = false;
         let mut removed_bvid_key: Option<String> = None;
 
-        if track.cid == 0 {
-            // Unresolved Search/Discover item: toggle off all favorited entries for this BVID
-            let target_bv = track.bvid.to_ascii_lowercase();
-            let before = self.persisted.favorites.len();
-            Arc::make_mut(&mut self.persisted.favorites)
-                .retain(|t| !t.bvid.eq_ignore_ascii_case(&track.bvid));
-            if self.persisted.favorites.len() != before {
-                self.fav_index.remove(&target_bv);
-                removed_any = true;
-            }
-        } else if let Some(pos) = self
+        // Match a single favorite with the same track identity (`same_item` handles unresolved
+        // `cid == 0` rows by page) instead of wiping every part of a multi-part video.
+        if let Some(pos) = self
             .persisted
             .favorites
             .iter()
@@ -2735,6 +2787,10 @@ impl AppState {
     }
 
     pub fn delete_playlist(&mut self, id: &str) {
+        if self.fav_syncing && self.fav_syncing_playlist.as_deref() == Some(id) {
+            self.set_toast(t!("toast-bili-sync-busy").to_string());
+            return;
+        }
         Arc::make_mut(&mut self.persisted.playlists).retain(|p| p.id != id);
         let selected_this = matches!(
             &self.playlist_selection,
@@ -2840,6 +2896,9 @@ impl AppState {
         self.fav_syncing_playlist = None;
         self.bili_fav_folders_loading = false;
         self.bili_fav_tracks_loading = false;
+        self.nav_check_pending = false;
+        self.login_retry_at = None;
+        self.login_retry_attempts = 0;
     }
 
     pub fn start_qr_login(&mut self) {
@@ -2985,6 +3044,9 @@ impl AppState {
         self.public_fav_folders_request_id = self.public_fav_folders_request_id.wrapping_add(1);
         self.fav_import_request_id = self.fav_import_request_id.wrapping_add(1);
         self.cookie_login_busy = false;
+        self.nav_check_pending = false;
+        self.login_retry_at = None;
+        self.login_retry_attempts = 0;
         self.fav_syncing = false;
         self.fav_syncing_playlist = None;
         self.fav_importing = false;
@@ -3005,6 +3067,10 @@ impl AppState {
 
     pub fn is_bili_fav_busy(&self) -> bool {
         self.bili_fav_folders_loading || self.bili_fav_tracks_loading
+    }
+
+    pub fn is_viewing_own_fav_folders(&self) -> bool {
+        self.viewing_own_fav_folders
     }
 
     pub fn load_bili_fav_folders(&mut self) {
@@ -3244,6 +3310,7 @@ impl AppState {
                         self.loading_track = false;
                         self.current_quality_label.clear();
                         self.current_local_path = None;
+                        self.last_finished_seq = self.audio.snapshot().finished_seq;
                         if matches!(self.lyric_status, LyricStatus::Loading) {
                             self.lyric_status = self
                                 .lyric_previous_status
@@ -3257,8 +3324,11 @@ impl AppState {
                     if auth_epoch != self.auth_epoch {
                         continue;
                     }
+                    self.nav_check_pending = false;
                     match result {
                         Ok((user, cookies)) => {
+                            self.login_retry_at = None;
+                            self.login_retry_attempts = 0;
                             let prev_mid = self.user.as_ref().map(|u| u.mid);
                             let next_mid = user.as_ref().map(|u| u.mid);
                             self.user = user;
@@ -3283,7 +3353,19 @@ impl AppState {
                         }
                         Err(_) => {
                             // Keep persisted cookies intact across transient startup network
-                            // failures.
+                            // failures and retry with backoff so a temporary outage does not stay
+                            // signed out for the whole session.
+                            if self.user.is_none()
+                                && self.persisted.cookies.contains_key("SESSDATA")
+                                && self.login_retry_attempts < 6
+                            {
+                                self.login_retry_attempts += 1;
+                                let secs = (5u64
+                                    << self.login_retry_attempts.saturating_sub(1).min(4))
+                                .min(60);
+                                self.login_retry_at =
+                                    Some(Instant::now() + Duration::from_secs(secs));
+                            }
                         }
                     }
                 }
@@ -3296,6 +3378,7 @@ impl AppState {
                                 self.qr_last_poll = Instant::now();
                             }
                             Err(err) => {
+                                self.qr_poll_active = false;
                                 self.qr_status_text = err;
                             }
                         }
@@ -3990,6 +4073,16 @@ impl AppState {
             self.flush_history_now();
         }
 
+        // Retry the startup/QR nav check after transient network failures while cookies exist.
+        if let Some(at) = self.login_retry_at
+            && Instant::now() >= at
+            && self.user.is_none()
+            && !self.nav_check_pending
+            && self.persisted.cookies.contains_key("SESSDATA")
+        {
+            self.check_login_status();
+        }
+
         // Poll QR code every 2 seconds while the modal is on the QR tab, with a single
         // in-flight request at a time.
         if self.qr_modal_open
@@ -4042,6 +4135,8 @@ impl AppState {
             || self.lyric_searching
             || matches!(self.lyric_status, LyricStatus::Loading)
             || self.cookie_login_busy
+            || self.cache_clearing
+            || (self.qr_modal_open && self.qr_poll_active && self.qr_session.is_none())
     }
 
     /// Returns the optimal next repaint interval, or `None` when idle so CPUI sleeps at 0% CPU
@@ -4454,20 +4549,24 @@ mod tests {
                 .any(|msg| msg.contains("Study Mix") && !msg.contains("$name"))
         );
 
-        // Unliking an unresolved `SearchItem` (cid=0, page=1) unlikes favorited Part 2 instead
-        // of duplicating it.
+        // Unresolved rows match favorites by page and only remove the matching part, never every
+        // favorited part of a multi-part video.
         let mut part2 = mk("BV1multiP");
         part2.cid = 222;
         part2.page = 2;
         st.toggle_favorite(part2.clone());
-        assert!(st.is_favorite("BV1multiP", 1, 0));
+        assert!(!st.is_favorite("BV1multiP", 1, 0));
+        assert!(st.is_favorite("BV1multiP", 2, 0));
         assert!(!st.is_favorite("BV1multiP", 1, 111));
         let mut search_placeholder = mk("BV1multiP");
         search_placeholder.cid = 0;
         search_placeholder.page = 1;
+        st.toggle_favorite(search_placeholder.clone());
+        assert!(st.is_favorite("BV1multiP", 1, 0));
         st.toggle_favorite(search_placeholder);
         assert!(!st.is_favorite("BV1multiP", 1, 0));
-        assert!(st.persisted.favorites.iter().all(|f| f.bvid != "BV1multiP"));
+        assert_eq!(st.persisted.favorites.len(), 1);
+        assert!(st.persisted.favorites[0].same_item(&part2));
 
         // merge_pulled_fav_tracks deduplicates repeated remote BVIDs cleanly
         let mut pl_tracks = vec![part2];
@@ -4488,6 +4587,8 @@ mod tests {
         assert!(st.lyric_offsets.is_empty());
         st.clear_queue();
         assert!(st.pending_next_index.is_none());
+        assert!(st.current_track.is_none());
+        assert!(!st.audio_snap.is_playing);
 
         // Switching to a new track stops previous playback state instead of leaving it playing.
         st.audio_snap.is_playing = true;
