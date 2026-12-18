@@ -59,28 +59,4 @@ Linux / macOS 使用 `bash scripts/check.sh`。CI 会在 Windows GNU、Linux x64
 cargo test --locked test_live_bilibili_pipeline -- --ignored --nocapture
 ```
 
-## 打包与发布
-
-Windows 安装包通过 [`cargo-packager`](https://cpui.io/zh-cn/guides/distribution/) 生成（需先执行 `cargo install cargo-packager --locked`），Linux 便携包和 macOS `.app` / `.dmg` 由 `packaging/` 下的脚本构建：
-
-```powershell
-# Windows：NSIS 安装包与便携版 ZIP
-.\packaging\windows\build-packages.ps1
-
-# Linux 便携 tar.gz / macOS DMG
-bash packaging/linux/build-linux.sh 0.1.0
-bash packaging/macos/build-macos.sh 0.1.0
-```
-
-也可以在本地直接运行 `cargo packager --release --formats nsis`（Windows）或 `deb,appimage`（Linux，已配置 `deb` 元数据）。
-
-发布时在 `main` 上打 `v*` 标签并推送，[release.yml](.github/workflows/release.yml) 会校验版本、构建三个平台的产物、生成 `SHA256SUMS.txt`，并发布到 GitHub Releases。发布说明由 GitHub 自动生成，不再单独维护 `CHANGELOG.md`。分支、提交和 PR 约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。
-
-替换应用图标时，覆盖 `assets/icon.png` 和 `assets/icon.ico` 后重新编译即可。
-
-## 文档与许可
-
-- [架构说明](docs/ARCHITECTURE.md)
-- [贡献指南](CONTRIBUTING.md)
-- [安全策略](SECURITY.md)
-- 开源协议：[GPL-3.0-only](LICENSE)
+开源协议：[GPL-3.0-only](LICENSE)。
