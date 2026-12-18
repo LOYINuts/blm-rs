@@ -1,4 +1,5 @@
-﻿LangString addOrReinstall ${LANG_SIMPCHINESE} "重新安装 ${PRODUCTNAME}（修复）"
+﻿; Adapted from the cargo-packager NSIS language file (Apache-2.0 OR MIT).
+LangString addOrReinstall ${LANG_SIMPCHINESE} "重新安装 ${PRODUCTNAME}（修复）"
 LangString alreadyInstalled ${LANG_SIMPCHINESE} "已安装"
 LangString alreadyInstalledLong ${LANG_SIMPCHINESE} "已安装 ${PRODUCTNAME} ${VERSION}。请选择操作方式，然后点击“下一步”。"
 LangString appRunning ${LANG_SIMPCHINESE} "${PRODUCTNAME} 正在运行，请关闭后重试。"

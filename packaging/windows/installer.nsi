@@ -1,4 +1,5 @@
 ; Custom cargo-packager NSIS template for blm-rs:
+; Adapted from the cargo-packager NSIS template (Apache-2.0 OR MIT).
 ; Declares top-level `InstallDir` ending in `\${PRODUCTNAME}` so NSIS auto-appends `\blm-rs`
 ; when the user browses to any parent folder (e.g. `D:\softwares` -> `D:\softwares\blm-rs`),
 ; and keeps binaries in `%LOCALAPPDATA%\Programs\blm-rs` separate from app data (`%LOCALAPPDATA%\blm-rs`).
@@ -362,6 +363,18 @@ Section Install
 
   File "${MAINBINARYSRCPATH}"
 
+  !if "${LICENSE}" != ""
+    File "/oname=LICENSE" "${LICENSE}"
+  !endif
+
+  ; Copy bundled resources (e.g. THIRD-PARTY-NOTICES.md)
+  {{#each resources_dirs}}
+    CreateDirectory "$INSTDIR\\{{this}}"
+  {{/each}}
+  {{#each resources}}
+    File /a "/oname={{this}}" "{{@key}}"
+  {{/each}}
+
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
 
@@ -433,6 +446,13 @@ Section Uninstall
   !insertmacro CheckIfAppIsRunning
 
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
+  Delete "$INSTDIR\LICENSE"
+  {{#each resources}}
+  Delete "$INSTDIR\\{{this}}"
+  {{/each}}
+  {{#each resources_dirs}}
+  RMDir /REBOOTOK "$INSTDIR\\{{this}}"
+  {{/each}}
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
 

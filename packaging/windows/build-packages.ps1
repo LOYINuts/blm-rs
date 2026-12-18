@@ -52,6 +52,8 @@ try {
     Copy-Item "target\release\blm-rs.exe" (Join-Path $StageDir "blm-rs.exe")
     Copy-Item "LICENSE" (Join-Path $StageDir "LICENSE")
     Copy-Item "README.md" (Join-Path $StageDir "README.md")
+    Copy-Item "THIRD-PARTY-NOTICES.md" (Join-Path $StageDir "THIRD-PARTY-NOTICES.md")
+    Copy-Item "licenses" (Join-Path $StageDir "licenses") -Recurse
     New-Item -ItemType File -Force -Path (Join-Path $StageDir ".portable") | Out-Null
 
     $PortableZip = Join-Path $DistDir "blm-rs-v$VerClean-windows-x64-portable.zip"

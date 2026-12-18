@@ -2,8 +2,10 @@
 name = "blm-rs"
 version = "0.2.0"
 edition = "2024"
-description = "A lightweight, portable, native Bilibili Music desktop client built with Rust and CPUI"
+description = "An unofficial lightweight, portable, native Bilibili Music desktop client built with Rust and CPUI"
 license = "GPL-3.0-only"
+repository = "https://github.com/LOYINuts/blm-rs"
+authors = ["blm-rs contributors"]
 
 [[bin]]
 name = "blm-rs"
@@ -56,10 +58,13 @@ windows-dpapi = "0.2"
 product-name = "blm-rs"
 identifier = "io.blmrs.blm-rs"
 long-description = """
-A lightweight native Bilibili Music desktop client built with Rust, CPUI, Symphonia, and Rodio.
+An unofficial lightweight native Bilibili Music desktop client built with Rust, CPUI, Symphonia, and Rodio.
 Supports Bilibili charts and Music Channel feed, WBI search, lossless/AAC streaming, 10-band EQ,
 synchronized LRC & desktop floating lyrics, mini mode, and system tray."""
 authors = ["blm-rs contributors"]
+copyright = "Copyright (C) 2026 blm-rs contributors"
+license-file = "LICENSE"
+resources = ["THIRD-PARTY-NOTICES.md", "licenses"]
 category = "Music"
 icons = ["assets/icon.png", "assets/icon.ico"]
 before-packaging-command = "cargo build --release --locked --bin blm-rs"

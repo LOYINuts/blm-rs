@@ -4,7 +4,9 @@
   <img src="assets/icon.png" width="96" height="96" alt="blm-rs" />
 </p>
 
-blm-rs 是一个用 Rust 编写的 B 站桌面音乐播放器，界面使用 [CPUI](https://crates.io/crates/cpui)，音频解码基于 Symphonia 与 Rodio。目标是提供一个启动快、占用低、适合长时间挂在后台听歌的本地客户端。
+blm-rs 是一个用 Rust 编写的非官方 B 站桌面音乐播放器，界面使用 [CPUI](https://crates.io/crates/cpui)，音频解码基于 Symphonia 与 Rodio。目标是提供一个启动快、占用低、适合长时间挂在后台听歌的本地客户端。
+
+> **非官方声明**：blm-rs 是第三方开源项目，与哔哩哔哩（Bilibili）官方无任何关联、合作或授权关系；“Bilibili / 哔哩哔哩”及相关标识归其权利人所有。本项目通过 B 站公开的网页接口访问内容，使用前请自行遵守 B 站用户协议及当地法律法规。
 
 ## 功能
 
@@ -51,7 +53,7 @@ Linux / macOS 使用 `bash scripts/setup.sh`。
 .\scripts\check.ps1
 ```
 
-Linux / macOS 使用 `bash scripts/check.sh`。CI 会在 Linux x64 上运行格式化、Clippy 和测试，在 Windows GNU 上验证构建，在 macOS Apple Silicon 上执行 `cargo check`，并运行 `cargo audit` 安全检查。
+Linux / macOS 使用 `bash scripts/check.sh`。CI 会在 Linux x64 上运行格式化、Clippy 和测试，在 Windows GNU 上验证构建，在 macOS（Intel runner 交叉检查）上执行 `cargo check`，并运行 `cargo audit` 安全检查。
 
 需要联调真实 B 站接口和音频解码时：
 
@@ -59,4 +61,15 @@ Linux / macOS 使用 `bash scripts/check.sh`。CI 会在 Linux x64 上运行格�
 cargo test --locked test_live_bilibili_pipeline -- --ignored --nocapture
 ```
 
-开源协议：[GPL-3.0-only](LICENSE)。
+## 隐私与网络请求
+
+- blm-rs 不含遥测、统计或自动更新，也不会主动上传本地歌单、播放历史或日志。
+- 联网请求包括：B 站 API 与 CDN（榜单、搜索、播放流、收藏夹、下载）、LRCLIB 与网易云音乐（仅发送曲名 / 歌手等歌词检索词）、封面图片 CDN。
+- 登录 Cookie 仅保存在本地：Windows 安装版使用当前用户级 DPAPI 加密；Linux / macOS 上以 `0600` 权限明文保存（请自行保护用户目录与备份）。Windows 便携版的 `auth.json` 绑定当前系统用户，换机需要重新登录。
+- 日志仅写入本地数据目录并自动轮转。
+
+## 开源协议与第三方声明
+
+blm-rs 以 [GPL-3.0-only](LICENSE) 授权。第三方组件的版权声明与许可信息见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)，完整许可文本位于 `licenses/` 目录（包括 Apache-2.0、MPL-2.0、Unicode-3.0 以及汇总的 `third-party-crates.txt`）。
+
+下载的音频、封面与歌词等内容版权归原作者与平台所有，请仅用于个人合法用途，不要二次分发或用于商业用途。

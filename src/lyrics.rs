@@ -600,7 +600,7 @@ async fn search_lrclib(http: &reqwest::Client, query: &str) -> Result<Vec<LyricC
             concat!(
                 "blm-rs/",
                 env!("CARGO_PKG_VERSION"),
-                " (https://github.com)"
+                " (+https://github.com/LOYINuts/blm-rs)"
             ),
         )
         .timeout(Duration::from_secs(8))

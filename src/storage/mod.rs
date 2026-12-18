@@ -1053,6 +1053,13 @@ fn resolve_default_data_dir() -> Result<PathBuf> {
     let standard_dir = resolve_standard_data_dir();
     let data_dir = select_data_dir(portable_root.as_deref(), standard_dir);
     fs::create_dir_all(&data_dir).context("Failed to create data dir")?;
+    // Keep the data directory private because non-Windows auth cookies are stored in plaintext
+    // with 0600 file permissions.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&data_dir, fs::Permissions::from_mode(0o700));
+    }
     Ok(data_dir)
 }
 
