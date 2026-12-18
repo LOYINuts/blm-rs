@@ -34,6 +34,7 @@ body:
       options:
         - Windows
         - Linux
+        - macOS
         - 其他
     validations:
       required: true

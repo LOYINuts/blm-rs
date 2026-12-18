@@ -91,3 +91,6 @@ depends = [
     "libayatana-appindicator3-1",
     "fontconfig",
 ]
+
+[package.metadata.packager.macos]
+minimum-system-version = "13.0"
