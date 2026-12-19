@@ -87,6 +87,21 @@ fn format_cookie_header(map: &HashMap<String, String>) -> String {
         .join("; ")
 }
 
+/// Interprets the login flag of a `/x/web-interface/nav` response.
+///
+/// A `code: 0` body without a boolean `data.isLogin` is treated as an invalid response rather
+/// than "logged out", so a malformed or proxied response cannot silently erase credentials.
+fn parse_nav_is_login(json: &serde_json::Value, code: i64) -> Result<bool> {
+    match json.pointer("/data/isLogin").and_then(|v| v.as_bool()) {
+        Some(is_login) => Ok(is_login),
+        None if code == -101 => Ok(false),
+        None => bail!(
+            "{}",
+            t!("err-bili-nav-invalid", err = "missing data.isLogin")
+        ),
+    }
+}
+
 impl CookieStore {
     fn new(map: HashMap<String, String>) -> Self {
         let mut store = Self {
@@ -255,18 +270,32 @@ impl BiliClient {
 
     pub fn clear_auth_cookies_sync(&self) {
         self.auth_gen.fetch_add(1, Ordering::AcqRel);
-        {
+        let had_auth = {
             let mut guard = self
                 .cookies
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let had_auth = [
+                "SESSDATA",
+                "bili_jct",
+                "DedeUserID",
+                "DedeUserID__ckMd5",
+                "sid",
+            ]
+            .iter()
+            .any(|key| guard.map.contains_key(*key));
             Self::remove_auth_keys(&mut guard.map);
             guard.rebuild_cache();
+            had_auth
+        };
+        // Keep freshly fetched WBI keys when there was no authenticated session to clear; a
+        // logged-out startup probe would otherwise discard the keys it just obtained.
+        if had_auth {
+            *self
+                .wbi_keys
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         }
-        *self
-            .wbi_keys
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     pub fn csrf_token(&self) -> Option<String> {
@@ -366,7 +395,8 @@ impl BiliClient {
             .cookies
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.map.contains_key("buvid3") && guard.map.contains_key("buvid4")
+        guard.map.get("buvid3").is_some_and(|v| !v.is_empty())
+            && guard.map.get("buvid4").is_some_and(|v| !v.is_empty())
     }
 
     pub async fn ensure_buvid(&self) {
@@ -491,10 +521,7 @@ impl BiliClient {
             })
         });
 
-        let is_login = json
-            .pointer("/data/isLogin")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        let is_login = parse_nav_is_login(&json, code)?;
 
         let user = if is_login {
             let mid = json
@@ -870,5 +897,62 @@ mod tests {
         map.insert("empty".to_string(), String::new());
         let header = format_cookie_header(&map);
         assert_eq!(header, "SESSDATA=ok%2Ctoken");
+    }
+
+    #[test]
+    fn test_parse_nav_is_login_rejects_missing_flag() {
+        assert!(
+            parse_nav_is_login(
+                &serde_json::json!({"code": 0, "data": {"isLogin": true}}),
+                0
+            )
+            .unwrap()
+        );
+        assert!(!parse_nav_is_login(&serde_json::json!({"code": -101, "data": {}}), -101).unwrap());
+        assert!(parse_nav_is_login(&serde_json::json!({"code": 0, "data": {}}), 0).is_err());
+        assert!(parse_nav_is_login(&serde_json::json!({"code": 0}), 0).is_err());
+    }
+
+    #[test]
+    fn test_has_both_buvids_requires_non_empty_values() {
+        let empty = BiliClient::new(HashMap::from([
+            ("buvid3".to_string(), String::new()),
+            ("buvid4".to_string(), "value".to_string()),
+        ]))
+        .unwrap();
+        assert!(!empty.has_both_buvids());
+
+        let filled = BiliClient::new(HashMap::from([
+            ("buvid3".to_string(), "value".to_string()),
+            ("buvid4".to_string(), "value".to_string()),
+        ]))
+        .unwrap();
+        assert!(filled.has_both_buvids());
+    }
+
+    #[test]
+    fn test_clear_auth_keeps_wbi_when_no_session() {
+        let client = BiliClient::new(HashMap::new()).unwrap();
+        client.set_wbi_keys_sync(WbiKeys {
+            img_key: "a".repeat(32),
+            sub_key: "b".repeat(32),
+            fetched_at: Instant::now(),
+        });
+        client.clear_auth_cookies_sync();
+        assert!(client.wbi_keys.read().unwrap().is_some());
+
+        let client = BiliClient::new(HashMap::from([(
+            "SESSDATA".to_string(),
+            "token".to_string(),
+        )]))
+        .unwrap();
+        client.set_wbi_keys_sync(WbiKeys {
+            img_key: "a".repeat(32),
+            sub_key: "b".repeat(32),
+            fetched_at: Instant::now(),
+        });
+        client.clear_auth_cookies_sync();
+        assert!(client.wbi_keys.read().unwrap().is_none());
+        assert!(!client.export_cookies_sync().contains_key("SESSDATA"));
     }
 }
