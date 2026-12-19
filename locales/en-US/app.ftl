@@ -495,6 +495,7 @@ lyric-source-lrclib = LRCLIB
 lyric-source-netease = NetEase
 player-desktop-lyrics-window-title = blm-rs Lyrics
 settings-font-filter = Font Files
+file-filter-json = JSON Files
 search-quick-tag-0 = Jay Chou Live
 search-quick-tag-1 = Anime OST
 search-quick-tag-2 = VOCALOID

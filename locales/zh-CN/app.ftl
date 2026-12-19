@@ -450,6 +450,7 @@ lyric-source-lrclib = LRCLIB
 lyric-source-netease = 网易云
 player-desktop-lyrics-window-title = blm-rs 桌面歌词
 settings-font-filter = 字体文件
+file-filter-json = JSON 文件
 search-quick-tag-0 = 周杰伦 Live
 search-quick-tag-1 = 动漫 OST
 search-quick-tag-2 = VOCALOID 洛天依
