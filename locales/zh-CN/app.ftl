@@ -356,6 +356,7 @@ dialog-unlink-bili-desc = 确定取消歌单「{ $name }」与 B 站收藏夹的
 dialog-import-fav-title = 免登录导入 B 站公开收藏夹
 dialog-import-fav-desc = 输入单个收藏夹链接 / fid / ml号 会直接导入为本地歌单；输入空间链接或 uid:数字 可浏览该用户的公开收藏夹。
 dialog-import-fav-empty-err = 请输入收藏夹链接、fid、ml号或 UID
+dialog-import-fav-busy = 已有导入正在进行
 dialog-export-bili-title = 导出歌单到 B 站收藏夹
 dialog-export-bili-desc = 将「{ $name }」（共 { $count } 首）导出并去重添加到 B 站收藏夹
 dialog-export-bili-need-login = 请先登录 Bilibili 账号，才能创建或写入你的 B 站收藏夹。

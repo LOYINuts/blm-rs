@@ -523,7 +523,15 @@ impl BlmApp {
             self.login_method = LoginMethod::QrCode;
             return;
         }
-        self.state.qr_poll_active = self.login_method == LoginMethod::QrCode;
+        // Track the tab without reviving polling for an expired/failed QR: only an active
+        // session (or a freshly started login, whose flag is already set) keeps polling on.
+        if self.login_method == LoginMethod::QrCode {
+            if self.state.qr_session.is_some() {
+                self.state.qr_poll_active = true;
+            }
+        } else {
+            self.state.qr_poll_active = false;
+        }
         let qr_bmp = self.qr_bitmap();
         let cookie_busy = self.state.cookie_login_busy;
         let accent = ui.theme().accent;

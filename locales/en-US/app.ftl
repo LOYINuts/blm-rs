@@ -380,6 +380,7 @@ dialog-unlink-bili-desc = Unlink "{ $name }" from its Bilibili favorite folder? 
 dialog-import-fav-title = Import Public Bilibili Favorite
 dialog-import-fav-desc = Paste a folder URL, fid, or mlID to import directly, or a space URL / uid:<num> to browse public folders.
 dialog-import-fav-empty-err = Please enter a favorite URL, fid, mlID, or UID
+dialog-import-fav-busy = An import is already in progress
 dialog-export-bili-title = Export Playlist to Bilibili Favorites
 dialog-export-bili-desc = Export "{ $name }" ({ $count ->
     [one] { $count } track

@@ -22,12 +22,18 @@ impl BlmApp {
             ui.column().w_fill().max_w(760).gap(16).children(|ui| {
                 ui.row()
                     .w_fill()
+                    .gap(8)
                     .items_center()
                     .justify_between()
+                    .flex_wrap()
                     .children(|ui| {
-                        ui.column().gap(2).children(|ui| {
-                            ui.heading(t!("eq-title"));
-                            ui.text(t!("eq-subtitle")).text_sm().muted();
+                        ui.column().w_fill().min_w(180).gap(2).children(|ui| {
+                            ui.heading(t!("eq-title")).truncate().w_fill();
+                            ui.text(t!("eq-subtitle"))
+                                .text_sm()
+                                .muted()
+                                .truncate()
+                                .w_fill();
                         });
 
                         ui.row().gap(10).items_center().children(|ui| {
