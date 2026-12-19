@@ -13,7 +13,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Spawns a launcher process and reaps it on a detached thread so repeated "open" calls cannot
 /// accumulate zombie children on Unix.
 #[cfg(all(unix, not(target_os = "windows")))]
-fn spawn_detached(mut cmd: Command) {
+fn spawn_detached(cmd: &mut Command) {
     if let Ok(mut child) = cmd.spawn() {
         std::thread::spawn(move || {
             let _ = child.wait();
