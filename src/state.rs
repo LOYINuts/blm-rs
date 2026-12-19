@@ -1691,6 +1691,9 @@ impl AppState {
     }
 
     pub fn submit_public_fav_import(&mut self) -> Result<(), String> {
+        if self.fav_importing {
+            return Err(t!("dialog-import-fav-busy").to_string());
+        }
         let raw = self.fav_import_input.trim().to_string();
         if raw.is_empty() {
             return Err(t!("dialog-import-fav-empty-err").to_string());
@@ -2461,13 +2464,10 @@ impl AppState {
         ));
     }
 
-    pub fn search_lyrics_manual(&mut self) {
-        if self.lyric_searching {
-            return;
-        }
+    fn prepare_manual_lyrics_search(&mut self) -> Option<(u64, String, u64)> {
         let query = self.lyric_query_input.trim().to_string();
         if query.is_empty() {
-            return;
+            return None;
         }
         // Invalidating the in-flight auto-lyrics request must not leave the lyrics pane stuck on
         // `Loading`: fall back to the status that preceded it until the user picks a candidate.
@@ -2477,6 +2477,8 @@ impl AppState {
                 .take()
                 .unwrap_or(LyricStatus::NotFound);
         }
+        // A new explicit query supersedes any in-flight manual search; the older task's result is
+        // discarded by the request-id check when it arrives.
         self.lyric_request_id = self.lyric_request_id.wrapping_add(1);
         let req_id = self.lyric_request_id;
         self.lyric_searching = true;
@@ -2485,6 +2487,13 @@ impl AppState {
             .as_ref()
             .map(|t| t.duration_secs)
             .unwrap_or(0);
+        Some((req_id, query, dur))
+    }
+
+    pub fn search_lyrics_manual(&mut self) {
+        let Some((req_id, query, dur)) = self.prepare_manual_lyrics_search() else {
+            return;
+        };
         let bili = self.bili.clone();
         let tx = self.evt_tx.clone();
         self.rt.spawn(async move {
@@ -2581,8 +2590,15 @@ impl AppState {
         // In Sequential mode stop at the start of the queue instead of wrapping to the end.
         if matches!(self.persisted.settings.repeat_mode, RepeatMode::Sequential) {
             match self.current_index {
-                Some(0) | None => return,
+                Some(0) => return,
                 Some(i) => self.play_queue_index(i - 1),
+                None => {
+                    // After removing the playing item, `pending_next_index` marks where it was;
+                    // stepping back from there reaches the preceding track.
+                    if let Some(n) = self.pending_next_index.take().filter(|&n| n > 0) {
+                        self.play_queue_index(n - 1);
+                    }
+                }
             }
             return;
         }
@@ -2610,7 +2626,17 @@ impl AppState {
             RepeatMode::SingleLoop => {
                 if let Some(idx) = self.current_index {
                     self.play_queue_index(idx);
-                } else if let Some(track) = self.current_track.clone() {
+                } else if let Some(idx) = self
+                    .pending_next_index
+                    .take()
+                    .filter(|&n| n < self.queue.len())
+                {
+                    self.play_queue_index(idx);
+                } else if let Some(track) = self
+                    .current_track
+                    .clone()
+                    .filter(|track| self.queue.iter().any(|q| q.same_item(track)))
+                {
                     self.start_loading_track(track);
                 }
             }
@@ -3157,6 +3183,9 @@ impl AppState {
 
     /// Re-fetches the visible Bilibili favorites folder list and the selected folder's tracks.
     pub fn refresh_bili_favs(&mut self) {
+        if self.bili_fav_folders_loading || self.bili_fav_tracks_loading {
+            return;
+        }
         let (mid, is_own) = if self.viewing_own_fav_folders {
             match self.user {
                 Some(ref user) => (user.mid, true),
@@ -3271,6 +3300,9 @@ impl AppState {
                                 }
                             }
                             Err(err) => {
+                                // Remember which page failed so Retry re-requests the same page
+                                // (e.g. a failed Prev Page must retry page 1, not the old page).
+                                self.search_page = page;
                                 if page == 1 {
                                     self.search_results.clear();
                                     self.search_error = Some(err.clone());
@@ -4142,11 +4174,14 @@ impl AppState {
         }
 
         // Refresh audio playback snapshot
-        let snap = self.audio.snapshot();
+        let mut snap = self.audio.snapshot();
         if snap.finished_seq != self.last_finished_seq {
             self.last_finished_seq = snap.finished_seq;
             if !self.loading_track && snap.load_seq == self.expected_audio_load_seq {
                 self.handle_natural_track_end();
+                // Advancing clears/reloads the audio snapshot; re-read it so the first frame after
+                // a natural track end does not display the previous track at full progress.
+                snap = self.audio.snapshot();
             }
         }
         if let Some(ref err) = snap.last_error
@@ -4668,6 +4703,37 @@ mod tests {
     }
 
     #[test]
+    fn test_sequential_prev_after_removing_active_track() {
+        let _guard = crate::i18n::GLOBAL_LANG_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut st = AppState::new_for_test();
+        let mk = |bvid: &str| Track {
+            bvid: bvid.to_string(),
+            aid: 1,
+            cid: 10,
+            page: 1,
+            title: bvid.to_string(),
+            raw_title: bvid.to_string(),
+            part_title: None,
+            artist: "Up".to_string(),
+            artist_mid: 1,
+            duration_secs: 180,
+            cover_url: String::new(),
+        };
+        st.queue = vec![mk("BV1A"), mk("BV1B"), mk("BV1C")];
+        st.current_index = Some(1);
+        st.persisted.settings.repeat_mode = RepeatMode::Sequential;
+        st.remove_queue_index(1);
+        assert_eq!(st.current_index, None);
+        assert_eq!(st.pending_next_index, Some(1));
+        // Previously this returned early (None => return); it should step to the prior track.
+        st.prev_track();
+        assert_eq!(st.current_index, Some(0));
+        st.audio.shutdown();
+    }
+
+    #[test]
     fn test_superseded_download_finish_keeps_newer_token() {
         let _guard = crate::i18n::GLOBAL_LANG_TEST_LOCK
             .lock()
@@ -4747,6 +4813,28 @@ mod tests {
         st.tick();
         assert!(matches!(st.lyric_status, LyricStatus::Idle));
         assert!(st.lyric_previous_status.is_none());
+        st.audio.shutdown();
+    }
+
+    #[test]
+    fn test_manual_lyric_search_supersedes_inflight_search() {
+        let _guard = crate::i18n::GLOBAL_LANG_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut st = AppState::new_for_test();
+        st.lyric_request_id = 7;
+        st.lyric_query_input = "first".to_string();
+
+        let (first_id, first_query, _) = st.prepare_manual_lyrics_search().unwrap();
+        assert_eq!(first_id, 8);
+        assert_eq!(first_query, "first");
+        assert!(st.lyric_searching);
+
+        st.lyric_query_input = "second".to_string();
+        let (second_id, second_query, _) = st.prepare_manual_lyrics_search().unwrap();
+        assert_eq!(second_id, 9);
+        assert_eq!(second_query, "second");
+        assert!(st.lyric_searching);
         st.audio.shutdown();
     }
 
