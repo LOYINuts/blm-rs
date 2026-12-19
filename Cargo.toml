@@ -12,9 +12,9 @@ name = "blm-rs"
 path = "src/main.rs"
 
 [dependencies]
-cpui = { version = "0.3", features = ["i18n"] }
-cpui-desktop = "0.3"
-cpui-icons = "0.3"
+cpui = { version = "0.4", features = ["i18n"] }
+cpui-desktop = "0.4"
+cpui-icons = "0.4"
 
 anyhow = "1"
 bytes = "1"
@@ -33,7 +33,7 @@ symphonia = { version = "0.6", default-features = false, features = ["aac", "fla
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 
 [dev-dependencies]
-cpui-test = "0.3"
+cpui-test = "0.4"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
