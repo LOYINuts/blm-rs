@@ -437,6 +437,15 @@ pub fn merge_lrc_translation(base: &mut [LyricLine], tlyric: &str) {
         let min_t = tl.time_secs - 0.45;
         let max_t = tl.time_secs + 0.45;
         let start = base.partition_point(|b| b.time_secs < min_t);
+        // If the base track is already bilingual, a translation line identical to one of the
+        // nearby originals must not be attached again to the other line (visible duplication).
+        let already_present = base[start..]
+            .iter()
+            .take_while(|b| b.time_secs <= max_t)
+            .any(|b| b.text == tl.text);
+        if already_present {
+            continue;
+        }
         if let Some(best) = base[start..]
             .iter_mut()
             .take_while(|b| b.time_secs <= max_t)
@@ -974,6 +983,14 @@ mod tests {
         merge_lrc_translation(&mut dup, "[00:01.00]译文A\n[00:01.05]译文B");
         assert_eq!(dup[0].translation.as_deref(), Some("译文A"));
         assert_eq!(dup[1].translation.as_deref(), Some("译文B"));
+    }
+
+    #[test]
+    fn test_merge_lrc_translation_skips_already_bilingual_duplicates() {
+        let mut lines = parse_lrc("[00:01.00]Hello\n[00:01.00]你好\n");
+        merge_lrc_translation(&mut lines, "[00:01.00]你好");
+        // The existing "你好" must not be attached to "Hello" as a second copy.
+        assert!(lines.iter().all(|l| l.translation.is_none()));
     }
 
     #[test]
