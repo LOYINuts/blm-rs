@@ -10,6 +10,17 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Spawns a launcher process and reaps it on a detached thread so repeated "open" calls cannot
+/// accumulate zombie children on Unix.
+#[cfg(all(unix, not(target_os = "windows")))]
+fn spawn_detached(mut cmd: Command) {
+    if let Ok(mut child) = cmd.spawn() {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+}
+
 /// Opens a local directory in the operating system's default file manager.
 pub fn open_in_file_manager(path: &Path) {
     #[cfg(target_os = "windows")]
@@ -18,11 +29,11 @@ pub fn open_in_file_manager(path: &Path) {
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = Command::new("open").arg(path).spawn();
+        spawn_detached(Command::new("open").arg(path));
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let _ = Command::new("xdg-open").arg(path).spawn();
+        spawn_detached(Command::new("xdg-open").arg(path));
     }
 }
 
@@ -45,12 +56,12 @@ pub fn reveal_in_file_manager(path: &Path) {
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = Command::new("open").arg("-R").arg(path).spawn();
+        spawn_detached(Command::new("open").arg("-R").arg(path));
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let parent = path.parent().unwrap_or(path);
-        let _ = Command::new("xdg-open").arg(parent).spawn();
+        spawn_detached(Command::new("xdg-open").arg(parent));
     }
 }
 
@@ -85,11 +96,11 @@ pub fn open_url(url: &str) {
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = Command::new("open").arg(url).spawn();
+        spawn_detached(Command::new("open").arg(url));
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let _ = Command::new("xdg-open").arg(url).spawn();
+        spawn_detached(Command::new("xdg-open").arg(url));
     }
 }
 
