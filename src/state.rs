@@ -1287,9 +1287,8 @@ impl AppState {
     }
 
     pub fn submit_search(&mut self) {
-        if self.search_loading {
-            return;
-        }
+        // A new explicit search supersedes any in-flight one; `run_search` bumps the request id so
+        // the old response is discarded instead of the click being silently dropped.
         let query = self.search_input.trim().to_string();
         if query.is_empty() {
             self.set_toast(t!("toast-search-empty").to_string());
@@ -2094,6 +2093,9 @@ impl AppState {
             .is_some_and(|p| p == std::path::Path::new(&rec.file_path));
         if playing_this_file {
             self.audio.stop();
+            // Consume any natural-end signal that may have raced with stopping, so the next tick
+            // does not treat deleting the current file as "track finished" and auto-advance.
+            self.last_finished_seq = self.audio.snapshot().finished_seq;
             // Invalidate any in-flight load so a late `AudioReady` cannot resurrect playback of
             // the file we are about to delete (and re-grab its handle on Windows).
             self.playback_request_id = self.playback_request_id.wrapping_add(1);
@@ -2546,6 +2548,15 @@ impl AppState {
                     0
                 }
             }
+            RepeatMode::Sequential => match self.current_index {
+                Some(i) if i + 1 < self.queue.len() => i + 1,
+                // Sequential playback stops at the end of the queue instead of wrapping.
+                Some(_) => return,
+                None => match self.pending_next_index.take() {
+                    Some(n) if n < self.queue.len() => n,
+                    _ => return,
+                },
+            },
             _ => match self.current_index {
                 Some(i) => (i + 1) % self.queue.len(),
                 None => self
@@ -2565,6 +2576,14 @@ impl AppState {
         // If more than 4 seconds in, restart current song first
         if self.audio_snap.is_loaded && self.audio_snap.position_secs > 4.0 {
             self.audio.seek(0.0);
+            return;
+        }
+        // In Sequential mode stop at the start of the queue instead of wrapping to the end.
+        if matches!(self.persisted.settings.repeat_mode, RepeatMode::Sequential) {
+            match self.current_index {
+                Some(0) | None => return,
+                Some(i) => self.play_queue_index(i - 1),
+            }
             return;
         }
         let prev_idx = match self.current_index {
@@ -2905,6 +2924,7 @@ impl AppState {
         self.auth_epoch = self.auth_epoch.wrapping_add(1);
         self.own_fav_folders_request_id = self.own_fav_folders_request_id.wrapping_add(1);
         self.public_fav_folders_request_id = self.public_fav_folders_request_id.wrapping_add(1);
+        self.fav_tracks_request_id = self.fav_tracks_request_id.wrapping_add(1);
         self.fav_syncing = false;
         self.fav_syncing_playlist = None;
         self.bili_fav_folders_loading = false;
@@ -3973,8 +3993,10 @@ impl AppState {
                     if request_id == self.lyric_request_id {
                         if !self.lyric_manual_open {
                             self.lyric_query_input = query;
-                            self.lyric_candidates = candidates;
                         }
+                        // Even if the manual dialog is open, surface the auto-matched candidates so
+                        // the user can pick one; only the query text must not be clobbered.
+                        self.lyric_candidates = candidates;
                         if doc.is_none()
                             && let Some(err) = error
                         {
@@ -4171,7 +4193,34 @@ impl AppState {
         } else {
             None
         };
-        [spinner, playback, qr].into_iter().flatten().min()
+        // A pending login retry, a dirty history flush deadline, and stale-download reaping all
+        // depend on `tick()` running; without a repaint request the app would sleep and never
+        // perform them until the user interacted.
+        let login_retry = self
+            .login_retry_at
+            .filter(|_| self.user.is_none() && !self.nav_check_pending)
+            .map(|at| {
+                at.saturating_duration_since(Instant::now())
+                    .max(Duration::from_millis(10))
+            });
+        let history_flush = if self.history_dirty {
+            Some(
+                (self.history_last_flush + Duration::from_secs(45))
+                    .saturating_duration_since(Instant::now())
+                    .max(Duration::from_millis(10)),
+            )
+        } else {
+            None
+        };
+        let downloads = if self.downloading_keys.is_empty() {
+            None
+        } else {
+            Some(Duration::from_secs(15))
+        };
+        [spinner, playback, qr, login_retry, history_flush, downloads]
+            .into_iter()
+            .flatten()
+            .min()
     }
 }
 
@@ -4698,6 +4747,91 @@ mod tests {
         st.tick();
         assert!(matches!(st.lyric_status, LyricStatus::Idle));
         assert!(st.lyric_previous_status.is_none());
+        st.audio.shutdown();
+    }
+
+    #[test]
+    fn test_sequential_next_prev_stop_at_queue_ends() {
+        let _guard = crate::i18n::GLOBAL_LANG_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut st = AppState::new_for_test();
+        let mk = |bvid: &str| Track {
+            bvid: bvid.to_string(),
+            aid: 1,
+            cid: 10,
+            page: 1,
+            title: bvid.to_string(),
+            raw_title: bvid.to_string(),
+            part_title: None,
+            artist: "Up".to_string(),
+            artist_mid: 1,
+            duration_secs: 180,
+            cover_url: String::new(),
+        };
+        st.queue = vec![mk("BV1A"), mk("BV1B")];
+        st.persisted.settings.repeat_mode = RepeatMode::Sequential;
+
+        st.current_index = Some(1);
+        st.next_track();
+        assert_eq!(
+            st.current_index,
+            Some(1),
+            "next at last track must not wrap"
+        );
+
+        st.current_index = Some(0);
+        st.audio_snap.is_loaded = false;
+        st.prev_track();
+        assert_eq!(
+            st.current_index,
+            Some(0),
+            "prev at first track must not wrap"
+        );
+
+        st.audio.shutdown();
+    }
+
+    #[test]
+    fn test_repaint_interval_covers_login_retry_and_history_flush() {
+        let _guard = crate::i18n::GLOBAL_LANG_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut st = AppState::new_for_test();
+        st.discover_loading = false;
+        st.search_loading = false;
+        st.video_loading = false;
+        st.bili_fav_folders_loading = false;
+        st.bili_fav_tracks_loading = false;
+        st.fav_importing = false;
+        st.fav_syncing = false;
+        st.fav_syncing_playlist = None;
+        st.lyric_searching = false;
+        st.cookie_login_busy = false;
+        st.qr_modal_open = false;
+        st.lyric_status = LyricStatus::Idle;
+        st.audio_snap.is_playing = false;
+        st.history_dirty = false;
+        st.login_retry_at = None;
+        st.downloading_keys.clear();
+        st.user = None;
+        st.nav_check_pending = false;
+        assert!(st.next_repaint_interval().is_none());
+
+        st.login_retry_at = Some(Instant::now() + Duration::from_secs(5));
+        assert!(
+            st.next_repaint_interval().is_some(),
+            "pending login retry must schedule a repaint"
+        );
+        st.login_retry_at = None;
+
+        st.history_dirty = true;
+        st.history_last_flush = Instant::now() - Duration::from_secs(50);
+        assert!(
+            st.next_repaint_interval().is_some(),
+            "dirty history must schedule a flush repaint"
+        );
+
         st.audio.shutdown();
     }
 }

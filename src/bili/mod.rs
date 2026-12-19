@@ -654,7 +654,7 @@ fn collect_set_cookies_at(
         };
         let k = k.trim();
         let v = v.trim();
-        if !is_valid_cookie_name(k) || !is_valid_cookie_value(v) {
+        if !is_valid_cookie_name(k) {
             continue;
         }
         // Evaluate deletion attributes before the value: expired cookies may carry a non-empty
@@ -681,8 +681,16 @@ fn collect_set_cookies_at(
         let deletes = max_age_deletes.or(expires_deletes).unwrap_or(false);
         if deletes {
             updates.push((k.to_string(), None));
-        } else if !v.is_empty() && v != "\"\"" {
-            updates.push((k.to_string(), Some(v.to_string())));
+            continue;
+        }
+        // RFC 6265 allows a cookie-value wrapped in double quotes; strip them before validation
+        // so quoted deletions and quoted values are handled instead of being dropped.
+        let unquoted = v
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .unwrap_or(v);
+        if !unquoted.is_empty() && is_valid_cookie_value(unquoted) {
+            updates.push((k.to_string(), Some(unquoted.to_string())));
         }
     }
     updates
@@ -842,6 +850,15 @@ mod tests {
         );
         assert!(updates(&["SESSDATA=abc; DedeUserID=1"], now).len() == 1);
         assert!(updates(&["SESSDATA=bad value"], now).is_empty());
+        // RFC 6265 quoted values: quoted deletions must still delete, quoted values are unwrapped.
+        assert_eq!(
+            updates(&["SESSDATA=\"\"; Max-Age=0"], now),
+            vec![("SESSDATA".to_string(), None)]
+        );
+        assert_eq!(
+            updates(&["SESSDATA=\"quoted\"; Path=/"], now),
+            vec![("SESSDATA".to_string(), Some("quoted".to_string()))]
+        );
     }
 
     #[test]

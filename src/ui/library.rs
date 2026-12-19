@@ -107,7 +107,7 @@ impl BlmApp {
                                 "import_playlists",
                                 FileDialog::open_file()
                                     .title(t!("playlists-import-dialog-title").to_string())
-                                    .filter("JSON", &["json"]),
+                                    .filter(t!("file-filter-json").to_string(), &["json"]),
                             );
                         }
                         if pl_len > 0
@@ -123,7 +123,7 @@ impl BlmApp {
                                 FileDialog::save_file()
                                     .title(t!("playlists-export-dialog-title").to_string())
                                     .file_name("blm-playlists.json")
-                                    .filter("JSON", &["json"]),
+                                    .filter(t!("file-filter-json").to_string(), &["json"]),
                             );
                         }
                     });
@@ -692,6 +692,7 @@ impl BlmApp {
                             IconName::Download
                         })
                         .loading(importing)
+                        .disabled(importing)
                         .clicked()
                     {
                         save_local = Some(fid);
@@ -718,6 +719,7 @@ impl BlmApp {
                             .button(t!("bili-favs-load-more"))
                             .outline()
                             .loading(loading)
+                            .disabled(loading)
                             .clicked()
                         {
                             load_more = Some((fid, page + 1));
