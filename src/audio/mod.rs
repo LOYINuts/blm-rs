@@ -38,6 +38,9 @@ use crate::wake::{WakeCallback, WakeSlot, new_wake_slot, notify_wake, set_wake_c
 const RANGE_CHUNK_SIZE: u64 = 256 * 1024;
 const RANGE_MAX_CACHED_CHUNKS: usize = 8;
 const RANGE_PREFETCH_AHEAD: u64 = 2;
+/// Extra read-side retries for a chunk whose prefetch failed transiently. `fetch_range_bytes`
+/// already retries at the HTTP level; this recovers from a chunk that still failed once.
+const RANGE_CHUNK_READ_RETRIES: u8 = 1;
 /// Bootstrap threshold for fast single-GET progressive playback (~48 KB).
 const STREAM_BOOTSTRAP_BYTES: usize = 48 * 1024;
 /// Files up to 20 MB stream over one continuous GET socket (zero Range round-trips); larger
@@ -48,9 +51,6 @@ const MAX_PREALLOC_BYTES: usize = 20 * 1024 * 1024;
 const MAX_MEMORY_STREAM_BYTES: usize = 64 * 1024 * 1024;
 /// Shared playback progress polling/repaint cadence for smooth progress bars at low CPU wakeups.
 pub(crate) const PLAYBACK_PROGRESS_INTERVAL: Duration = Duration::from_millis(180);
-/// Slow polling cadence while a device is open but playback is idle, so device disconnects still
-/// surface without waking the audio thread frequently.
-const IDLE_DEVICE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 static DOWNLOAD_PART_SEQ: AtomicU64 = AtomicU64::new(1);
 /// Serializes final filename selection and rename so two concurrent downloads cannot pick the
@@ -298,6 +298,7 @@ impl RangeStream {
         let offset = (pos % RANGE_CHUNK_SIZE) as usize;
 
         let mut prefetch_to_spawn = [None; RANGE_PREFETCH_AHEAD as usize];
+        let mut fetch_retries: u8 = 0;
         let chunk = {
             let (lock, cv) = &*self.shared;
             let mut st = lock
@@ -325,11 +326,18 @@ impl RangeStream {
                     break cloned;
                 }
                 if !st.inflight.contains(&chunk_idx) {
-                    if let Some(msg) = st.failed.remove(&chunk_idx) {
+                    if st.failed.contains_key(&chunk_idx)
+                        && fetch_retries >= RANGE_CHUNK_READ_RETRIES
+                        && let Some(msg) = st.failed.remove(&chunk_idx)
+                    {
                         st.pinned_chunk = None;
                         return Err(io::Error::other(msg));
                     }
-                    // Chunk not yet requested or evicted before pinning: fetch it now.
+                    if st.failed.contains_key(&chunk_idx) {
+                        fetch_retries = fetch_retries.saturating_add(1);
+                    }
+                    // Chunk not yet requested, evicted before pinning, or retrying a transient
+                    // fetch failure: request it now (claim clears any failed marker).
                     if self.claim_fetch_locked(&mut st, chunk_idx) {
                         drop(st);
                         self.spawn_chunk_fetch(chunk_idx);
@@ -1303,6 +1311,8 @@ enum AudioCmd {
     TogglePlayPause,
     Seek(Duration),
     SetVolume(f32),
+    /// No-op used by the OS device-error callback to interrupt an idle blocking `recv()`.
+    Wake,
     Shutdown,
 }
 
@@ -1333,6 +1343,9 @@ impl AudioEngine {
         let snap_bg = Arc::clone(&snapshot);
         let wake_bg = Arc::clone(&wake);
         let cmd_seq_bg = Arc::clone(&latest_cmd_seq);
+        // Cloned into the audio thread so the cpal error callback can interrupt an idle blocking
+        // receive instead of relying on a periodic poll.
+        let wake_tx = tx.clone();
 
         let engine = Self {
             tx,
@@ -1346,7 +1359,7 @@ impl AudioEngine {
 
         if let Err(err) = thread::Builder::new()
             .name("blm-audio".to_string())
-            .spawn(move || audio_thread_loop(rx, snap_bg, wake_bg, cmd_seq_bg, vol))
+            .spawn(move || audio_thread_loop(rx, snap_bg, wake_bg, cmd_seq_bg, vol, wake_tx))
         {
             crate::logging::error(format!("failed to spawn audio thread: {err}"));
 
@@ -1494,12 +1507,16 @@ impl AudioEngine {
 
 fn open_default_mixer_sink(
     device_err: &Arc<AtomicBool>,
+    wake_tx: &mpsc::Sender<AudioCmd>,
 ) -> std::result::Result<MixerDeviceSink, rodio::DeviceSinkError> {
     let err_flag = Arc::clone(device_err);
+    let wake_tx = wake_tx.clone();
     let mut mixer_sink = match DeviceSinkBuilder::from_default_device() {
         Ok(builder) => builder
             .with_error_callback(move |_err| {
                 err_flag.store(true, Ordering::Release);
+                // Unblock the audio thread if it is sitting idle in `recv()`.
+                let _ = wake_tx.send(AudioCmd::Wake);
             })
             .open_sink_or_fallback()?,
         Err(_) => DeviceSinkBuilder::open_default_sink()?,
@@ -1515,9 +1532,10 @@ fn audio_thread_loop(
     wake: WakeSlot,
     latest_cmd_seq: Arc<AtomicU64>,
     mut volume: f32,
+    wake_tx: mpsc::Sender<AudioCmd>,
 ) {
     let device_err = Arc::new(AtomicBool::new(false));
-    let mut output = match open_default_mixer_sink(&device_err) {
+    let mut output = match open_default_mixer_sink(&device_err, &wake_tx) {
         Ok(mixer_sink) => Some(mixer_sink),
         Err(err) => {
             if let Ok(mut snap) = snapshot.lock() {
@@ -1545,13 +1563,10 @@ fn audio_thread_loop(
         // blocked in `recv()` and never report completion.
         let is_actively_playing = active_playback && sink.as_ref().is_some_and(|s| !s.is_paused());
 
-        let wait_timeout = if is_actively_playing {
-            Some(PLAYBACK_PROGRESS_INTERVAL)
-        } else if output.is_some() {
-            Some(IDLE_DEVICE_POLL_INTERVAL)
-        } else {
-            None
-        };
+        // Poll only while audio is actually advancing (progress/auto-advance). Otherwise block
+        // until a command arrives; the device-error callback sends `AudioCmd::Wake`, so an idle
+        // thread costs zero wakeups instead of a 1s poll.
+        let wait_timeout = is_actively_playing.then_some(PLAYBACK_PROGRESS_INTERVAL);
 
         let first_cmd = match wait_timeout {
             Some(timeout) => match rx.recv_timeout(timeout) {
@@ -1612,6 +1627,7 @@ fn audio_thread_loop(
                     AudioCmd::TogglePlayPause => toggle_count += 1,
                     AudioCmd::Seek(pos) => pending_seek = Some(pos),
                     AudioCmd::SetVolume(v) => pending_vol = Some(v),
+                    AudioCmd::Wake => {}
                     AudioCmd::Shutdown => return true,
                 }
                 false
@@ -1682,7 +1698,7 @@ fn audio_thread_loop(
                     output = None;
                 }
                 if output.is_none() {
-                    match open_default_mixer_sink(&device_err) {
+                    match open_default_mixer_sink(&device_err, &wake_tx) {
                         Ok(mixer_sink) => output = Some(mixer_sink),
                         Err(err) => {
                             if let Ok(mut snap) = snapshot.lock()
@@ -1771,7 +1787,7 @@ fn audio_thread_loop(
             if let Some(old) = sink.take() {
                 old.stop();
             }
-            output = open_default_mixer_sink(&device_err).ok();
+            output = open_default_mixer_sink(&device_err, &wake_tx).ok();
             stream_err_handle = None;
             active_playback = false;
             duration_secs = 0.0;
