@@ -125,27 +125,69 @@ impl BiliClient {
     }
 }
 
+/// Cookie names accepted from pasted browser session data.
+const ALLOWED_COOKIE_NAMES: [&str; 9] = [
+    "SESSDATA",
+    "bili_jct",
+    "DedeUserID",
+    "DedeUserID__ckMd5",
+    "buvid3",
+    "buvid4",
+    "b_nut",
+    "b_lsid",
+    "_uuid",
+];
+
+fn is_allowed_cookie_name(name: &str) -> bool {
+    ALLOWED_COOKIE_NAMES.contains(&name)
+}
+
+/// Normalizes a pasted SESSDATA value. Browser DevTools usually shows the wire form
+/// (`%2C`-encoded), but some browsers/tools display the URL-decoded value containing literal
+/// commas (and `=` padding). When decoded commas are present, re-encode `,` and `=` back to
+/// their wire form so the outgoing `Cookie` header stays valid; otherwise validate as-is.
+fn normalize_sessdata_value(value: &str) -> Result<String> {
+    let value = value.trim();
+    let value = value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .unwrap_or(value);
+    if value.is_empty() {
+        bail!("{}", t!("err-bili-cookie-invalid"));
+    }
+    if !value.contains(',') {
+        if !super::is_valid_cookie_value(value) {
+            bail!("{}", t!("err-bili-cookie-invalid"));
+        }
+        return Ok(value.to_string());
+    }
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            ',' => out.push_str("%2C"),
+            '=' => out.push_str("%3D"),
+            ch if ch.is_ascii_graphic() && !matches!(ch, '"' | '\\' | ';') => out.push(ch),
+            _ => bail!("{}", t!("err-bili-cookie-invalid")),
+        }
+    }
+    Ok(out)
+}
+
 fn insert_allowed_cookie(map: &mut HashMap<String, String>, k: &str, v: &str) -> Result<()> {
     let k = k.trim();
     let v = v.trim();
-    if matches!(
-        k,
-        "SESSDATA"
-            | "bili_jct"
-            | "DedeUserID"
-            | "DedeUserID__ckMd5"
-            | "buvid3"
-            | "buvid4"
-            | "b_nut"
-            | "b_lsid"
-            | "_uuid"
-    ) && !v.is_empty()
-    {
+    if !is_allowed_cookie_name(k) || v.is_empty() {
+        return Ok(());
+    }
+    let value = if k == "SESSDATA" {
+        normalize_sessdata_value(v)?
+    } else {
         if !super::is_valid_cookie_value(v) {
             bail!("{}", t!("err-bili-cookie-invalid"));
         }
-        map.insert(k.to_string(), v.to_string());
-    }
+        v.to_string()
+    };
+    map.insert(k.to_string(), value);
     Ok(())
 }
 
@@ -340,14 +382,18 @@ pub fn parse_cookie_input(raw: &str) -> Result<HashMap<String, String>> {
         bail!("{}", t!("err-bili-cookie-invalid"));
     }
 
-    if body.contains('=') {
+    // Only treat the body as a cookie list when some entry names a known Bilibili cookie;
+    // a URL-decoded bare SESSDATA may itself contain `=` padding or commas.
+    let looks_like_cookie_pairs = body.split(';').any(|part| {
+        part.trim()
+            .split_once('=')
+            .is_some_and(|(k, _)| is_allowed_cookie_name(k.trim()))
+    });
+    if looks_like_cookie_pairs {
         parse_cookie_pairs(body, &mut map)?;
     } else {
         // User pasted bare SESSDATA value directly
-        if !super::is_valid_cookie_value(body) {
-            bail!("{}", t!("err-bili-cookie-invalid"));
-        }
-        map.insert("SESSDATA".to_string(), body.to_string());
+        map.insert("SESSDATA".to_string(), normalize_sessdata_value(body)?);
     }
 
     if !map.contains_key("SESSDATA") {
@@ -401,6 +447,29 @@ mod tests {
             bare.get("SESSDATA").map(String::as_str),
             Some("abc123%2C456")
         );
+
+        // URL-decoded SESSDATA (literal commas / `=` padding) pasted bare must be re-encoded.
+        let decoded_bare = parse_cookie_input("abc123,456,def==").expect("decoded bare sessdata");
+        assert_eq!(
+            decoded_bare.get("SESSDATA").map(String::as_str),
+            Some("abc123%2C456%2Cdef%3D%3D")
+        );
+        let quoted_bare = parse_cookie_input("\"abc123%2C456\"").expect("quoted sessdata");
+        assert_eq!(
+            quoted_bare.get("SESSDATA").map(String::as_str),
+            Some("abc123%2C456")
+        );
+        let decoded_full = parse_cookie_input("SESSDATA=abc,def==; bili_jct=csrf; DedeUserID=42")
+            .expect("decoded header");
+        assert_eq!(
+            decoded_full.get("SESSDATA").map(String::as_str),
+            Some("abc%2Cdef%3D%3D")
+        );
+        assert_eq!(
+            decoded_full.get("bili_jct").map(String::as_str),
+            Some("csrf")
+        );
+        assert!(parse_cookie_input("abc def").is_err());
 
         let full = parse_cookie_input(
             "Cookie: buvid3=xyz; SESSDATA=tok123; bili_jct=csrf999; DedeUserID=42; other=ignored",
