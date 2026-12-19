@@ -37,7 +37,8 @@ flowchart TD
 | `src/logging.rs` | Non-blocking rotating file logger (`blm-log` thread) and crash panic backtrace hook |
 | `src/i18n.rs` | CPUI Fluent loader (`include_str!` catalogs in `locales/<tag>/app.ftl`) |
 | `src/platform.rs` | OS file/URL openers, reveal-in-file-manager, and UTF-8 system font enumeration |
-| `src/ui/` | Modular CPUI 0.3 views (`mod.rs`, `actions.rs`, `theme.rs`, `widgets.rs`, `discover.rs`, `now_playing.rs`, `library.rs`, `downloads.rs`, `settings.rs`, `player.rs`, `dialogs.rs`) |
+| `src/wake.rs` | Late-bound wake callback slot shared between background workers and the UI loop |
+| `src/ui/` | Modular CPUI 0.4 views (`mod.rs`, `actions.rs`, `theme.rs`, `widgets.rs`, `discover.rs`, `now_playing.rs`, `library.rs`, `downloads.rs`, `settings.rs`, `player.rs`, `dialogs.rs`) |
 | `build.rs` | Compiles `assets/app.rc` (`assets/icon.ico`) via `windres` on Windows |
 
 ## Threading

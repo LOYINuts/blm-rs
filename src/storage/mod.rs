@@ -284,11 +284,19 @@ impl AppStorage {
     fn auth_exists(&self) -> bool {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            self.auth_path().exists()
-                || matches!(
-                    auth_keyring::read(&self.data_dir),
-                    auth_keyring::Read::Found(_)
-                )
+            if self.auth_path().exists() {
+                return true;
+            }
+            // An undecodable or empty keyring secret does not represent usable credentials; treat
+            // it as absent so legacy `state.json` auth can still be restored instead of being
+            // discarded during migration.
+            match auth_keyring::read(&self.data_dir) {
+                auth_keyring::Read::Found(secret) => {
+                    serde_json::from_str::<HashMap<String, String>>(&secret)
+                        .is_ok_and(|cookies| !cookies.is_empty())
+                }
+                _ => false,
+            }
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
@@ -457,7 +465,10 @@ impl AppStorage {
             } else {
                 restore_ok
             };
-            if complete {
+            // Never finalize/delete the legacy file while any split slice failed to load (or
+            // could not be quarantined): the legacy file may be the only copy of that data.
+            let any_failed = failed.iter().any(|failed_slice| *failed_slice);
+            if complete && !any_failed {
                 let _ = fs::write(&marker, b"1");
                 let _ = fs::remove_file(&legacy);
             }
@@ -910,7 +921,12 @@ impl AppStorage {
         };
         for entry in entries.flatten() {
             let name = entry.file_name();
-            if !name.to_string_lossy().starts_with("auth.json.corrupt-") {
+            let file_name = name.to_string_lossy();
+            // Legacy `state.json` also carried plaintext cookies, so its quarantine copies are
+            // credential-bearing too and must be cleaned alongside `auth.json` quarantine files.
+            if !(file_name.starts_with("auth.json.corrupt-")
+                || file_name.starts_with("state.json.corrupt-"))
+            {
                 continue;
             }
             if entry.file_type().is_ok_and(|kind| kind.is_file()) {
@@ -969,12 +985,43 @@ pub(crate) fn commit_temp_file(tmp: &Path, dest: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Restores a primary file from a leftover `<name>.bak.<pid>` when the primary is missing, which
+/// covers a crash/power loss between the backup rename and the temp-file rename in
+/// [`commit_temp_file`].
+fn recover_bak_file(path: &Path) -> bool {
+    if path.exists() {
+        return false;
+    }
+    let (Some(parent), Some(file_name)) = (path.parent(), path.file_name()) else {
+        return false;
+    };
+    let prefix = format!("{}.bak.", file_name.to_string_lossy());
+    let Ok(entries) = fs::read_dir(parent) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_string_lossy().starts_with(&prefix) {
+            continue;
+        }
+        if entry.file_type().is_ok_and(|kind| kind.is_file())
+            && fs::rename(entry.path(), path).is_ok()
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn write_json_atomic<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<()> {
     write_json_atomic_inner(path, value, false)
 }
 
 /// Retries transient read errors (e.g., Windows AV scanner locks) briefly before giving up.
 fn read_file_bytes_retry(path: &Path) -> std::io::Result<Vec<u8>> {
+    if !path.exists() {
+        let _ = recover_bak_file(path);
+    }
     let mut attempt = 0u8;
     loop {
         match fs::read(path) {
@@ -1443,7 +1490,8 @@ pub fn now_unix_secs() -> u64 {
 
 /// Builds a cross-platform safe download filename
 /// (`<title> - <artist> [<bvid>].<ext>`), stripping illegal Windows/macOS/Linux path characters
-/// and capping the stem at 100 characters while preserving the BV suffix.
+/// and capping the stem by UTF-8 byte budget so the final component (including the BV suffix and
+/// the temporary `.part` suffix) stays within the 255-byte filesystem limit.
 #[must_use]
 pub fn sanitize_download_filename(
     title: &str,
@@ -1516,26 +1564,6 @@ pub fn sanitize_download_filename(
     } else {
         String::new()
     };
-    let max_core = 100usize.saturating_sub(suffix.chars().count()).max(1);
-    let truncate_core = |value: &str, limit: usize| -> String {
-        let truncated = value
-            .chars()
-            .take(limit)
-            .collect::<String>()
-            .trim()
-            .to_string();
-        if truncated.is_empty() {
-            "track".chars().take(limit).collect()
-        } else {
-            truncated
-        }
-    };
-    core = truncate_core(&core, max_core);
-    if is_reserved_device(&core) {
-        // Prefix an underscore so the first dot-separated segment (e.g. `CON` in `CON.txt`) can
-        // never match a Windows reserved device name, even after truncation.
-        core = truncate_core(&format!("_{core}"), max_core);
-    }
     let clean_ext: String = ext
         .trim_start_matches('.')
         .chars()
@@ -1547,6 +1575,37 @@ pub fn sanitize_download_filename(
     } else {
         clean_ext.as_str()
     };
+    // Budget the stem in UTF-8 bytes, not chars: ext4/APFS limit a path component to 255 bytes
+    // and the download path later appends `.part.<pid>.<seq>` (~26 bytes). Reserve headroom so
+    // even long CJK/emoji titles cannot exceed the filesystem limit.
+    let max_core_bytes = 255usize
+        .saturating_sub(suffix.len())
+        .saturating_sub(1 + clean_ext.len())
+        .saturating_sub(32)
+        .max(1);
+    let truncate_core = |value: &str, limit_bytes: usize| -> String {
+        let mut end = 0usize;
+        for (idx, ch) in value.char_indices() {
+            let next = idx + ch.len_utf8();
+            if next > limit_bytes {
+                break;
+            }
+            end = next;
+        }
+        let truncated = value[..end].trim().to_string();
+        if truncated.is_empty() {
+            // Guarantee a non-empty fallback on ASCII even when the budget is tiny.
+            "track".chars().take(limit_bytes).collect()
+        } else {
+            truncated
+        }
+    };
+    core = truncate_core(&core, max_core_bytes);
+    if is_reserved_device(&core) {
+        // Prefix an underscore so the first dot-separated segment (e.g. `CON` in `CON.txt`) can
+        // never match a Windows reserved device name, even after truncation.
+        core = truncate_core(&format!("_{core}"), max_core_bytes);
+    }
     format!("{core}{suffix}.{clean_ext}")
 }
 
@@ -1695,8 +1754,34 @@ mod tests {
         );
         let long = "长".repeat(150);
         let name = sanitize_download_filename(&long, "", "BV1GJ411x7h7", "m4a");
-        assert_eq!(name.chars().count(), 100 + ".m4a".chars().count());
+        assert_eq!(name.len(), 204 + " [BV1GJ411x7h7]".len() + ".m4a".len());
+        assert!(name.len() <= 255 - 32);
         assert!(name.ends_with(" [BV1GJ411x7h7].m4a"));
+    }
+
+    #[test]
+    fn test_download_filename_long_cjk_fits_byte_limit() {
+        let title = "晴".repeat(120);
+        let name = sanitize_download_filename(&title, "", "BV1GJ411x7h7", "m4a");
+        assert!(name.len() <= 255 - 32);
+        assert!(name.ends_with(" [BV1GJ411x7h7].m4a"));
+    }
+
+    #[test]
+    fn test_recover_bak_file_restores_missing_primary() {
+        let dir = std::env::temp_dir().join(format!(
+            "blm_bak_recover_test_{}_{}",
+            now_unix_secs(),
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("settings.json");
+        let bak = dir.join(format!("settings.json.bak.{}", std::process::id()));
+        fs::write(&bak, br#"{"volume":0.3}"#).unwrap();
+        assert!(recover_bak_file(&dest));
+        assert_eq!(fs::read_to_string(&dest).unwrap(), r#"{"volume":0.3}"#);
+        assert!(!bak.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1938,10 +2023,11 @@ mod tests {
             "CON - Artist [BV1x].m4a"
         );
         assert_eq!(sanitize_download_filename("CON", "", "", "m4a"), "_CON.m4a");
-        let long_id = "A".repeat(94);
+        let long_id = "A".repeat(200);
         let truncated = sanitize_download_filename("CON", "", &long_id, "m4a");
-        assert!(truncated.starts_with("_CO ["));
-        assert_eq!(truncated.chars().count(), 100 + ".m4a".chars().count());
+        assert!(truncated.starts_with("_CON ["));
+        assert!(truncated.len() <= 255 - 32);
+        assert!(truncated.ends_with(".m4a"));
     }
 
     #[test]

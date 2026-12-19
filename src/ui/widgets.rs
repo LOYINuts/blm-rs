@@ -149,7 +149,7 @@ pub(super) fn fav_icon_btn(ui: &mut Ui<'_>, is_fav: bool) -> bool {
 }
 
 /// Accessible custom CPUI [`Widget`] for Repeat-1 (`SingleLoop`), painting CPUI's built-in
-/// `IconName::Repeat` with a centered "1" stroke (since `cpui-icons 0.3` has no `Repeat1` glyph).
+/// `IconName::Repeat` with a centered "1" stroke (since `cpui-icons 0.4` has no `Repeat1` glyph).
 struct RepeatOneButton;
 
 impl Widget for RepeatOneButton {
@@ -455,6 +455,9 @@ fn render_media_row(
     } else {
         (6, 10, 8, 68.0, 44.0)
     };
+    // In a narrow pane the fixed columns (index, cover, duration, trailing buttons) would starve
+    // the title column, so drop the secondary columns and tighten gaps.
+    let tight = meta.compact && ui.available_width() < 340.0;
 
     let mut row_resp_out = None;
     ui.column().w_fill().pb(pb).children(|ui| {
@@ -463,7 +466,7 @@ fn render_media_row(
             .w_fill()
             .px(px)
             .py(py)
-            .gap(12)
+            .gap(if tight { 8 } else { 12 })
             .items_center()
             .rounded_lg()
             .bg_surface()
@@ -471,7 +474,7 @@ fn render_media_row(
             .when(meta.is_current, |c| c.ring(1.5, accent))
             .hover(|s| s.bg(hover))
             .children_with_response(|ui| {
-                if meta.show_index {
+                if meta.show_index && !tight {
                     let idx_txt = ui
                         .text(format_args!("{:02}", meta.idx + 1))
                         .w(24)
@@ -510,21 +513,25 @@ fn render_media_row(
                                     .truncate()
                                     .text_color(accent);
                             }
-                            ui.text("·");
-                            ui.text(meta.bvid).text_size(11).mono();
-                            if let Some((plays, zh)) = meta.play_count
-                                && plays > 0
-                            {
+                            if !tight {
                                 ui.text("·");
-                                ui.text(play_count_msg(plays, zh));
+                                ui.text(meta.bvid).text_size(11).mono();
+                                if let Some((plays, zh)) = meta.play_count
+                                    && plays > 0
+                                {
+                                    ui.text("·");
+                                    ui.text(play_count_msg(plays, zh));
+                                }
                             }
                         });
                 });
 
-                ui.text(DisplayDuration(meta.duration_secs))
-                    .text_sm()
-                    .muted()
-                    .tabular_nums(true);
+                if !tight {
+                    ui.text(DisplayDuration(meta.duration_secs))
+                        .text_sm()
+                        .muted()
+                        .tabular_nums(true);
+                }
 
                 ui.row()
                     .gap(4)

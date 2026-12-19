@@ -126,11 +126,11 @@ Copyright notices and disclaimer texts shipped with these crates are consolidate
 | `cpal` | 0.18.2 | Apache-2.0 |
 | `cpufeatures` | 0.2.17 | MIT OR Apache-2.0 |
 | `cpufeatures` | 0.3.2 | MIT OR Apache-2.0 |
-| `cpui` | 0.3.0 | Apache-2.0 |
-| `cpui-desktop` | 0.3.0 | Apache-2.0 |
-| `cpui-icons` | 0.3.0 | Apache-2.0 |
-| `cpui-render` | 0.3.0 | Apache-2.0 |
-| `cpui-test` | 0.3.0 | Apache-2.0 AND OFL-1.1 |
+| `cpui` | 0.4.0 | Apache-2.0 |
+| `cpui-desktop` | 0.4.0 | Apache-2.0 |
+| `cpui-icons` | 0.4.0 | Apache-2.0 |
+| `cpui-render` | 0.4.0 | Apache-2.0 |
+| `cpui-test` | 0.4.0 | Apache-2.0 AND OFL-1.1 |
 | `crc32fast` | 1.5.6 | MIT OR Apache-2.0 |
 | `crossbeam-utils` | 0.8.23 | MIT OR Apache-2.0 |
 | `crypto-common` | 0.1.7 | MIT OR Apache-2.0 |

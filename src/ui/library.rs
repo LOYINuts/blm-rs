@@ -92,6 +92,7 @@ impl BlmApp {
                             .small()
                             .icon(IconName::Download)
                             .loading(importing)
+                            .disabled(importing)
                             .clicked()
                         {
                             open_import_fav = true;
@@ -135,7 +136,7 @@ impl BlmApp {
             let syncing = self.state.fav_syncing;
 
             let narrow_split = ui.available_width() < 560.0;
-            let left_w = if narrow_split { 156.0 } else { 220.0 };
+            let left_w = if narrow_split { 140.0 } else { 220.0 };
             ui.row().fill().gap(12).items_start().children(|ui| {
                 // Left playlist selector card: Liked Songs is pinned at the top while
                 // user-created playlists scroll independently.
@@ -594,6 +595,7 @@ impl BlmApp {
                                 .small()
                                 .icon(IconName::Refresh)
                                 .loading(loading)
+                                .disabled(loading)
                                 .clicked()
                         {
                             refresh_favs = true;
