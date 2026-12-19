@@ -1195,18 +1195,26 @@ impl Source for SymphoniaSource {
         .ok_or(rodio::source::SeekError::NotSupported {
             underlying_source: "symphonia",
         })?;
-        let seeked = self
-            .format
-            .seek(
-                SeekMode::Accurate,
-                SeekTo::Time {
-                    time: target,
-                    track_id: Some(self.track_id),
-                },
-            )
-            .map_err(|_| rodio::source::SeekError::NotSupported {
-                underlying_source: "symphonia",
-            })?;
+        let seeked = match self.format.seek(
+            SeekMode::Accurate,
+            SeekTo::Time {
+                time: target,
+                track_id: Some(self.track_id),
+            },
+        ) {
+            Ok(seeked) => seeked,
+            Err(_) => {
+                // A failed accurate seek can leave the decoder/cursor in an undefined state and
+                // stale samples pending; clear them so playback does not resume desynchronized.
+                self.decoder.reset();
+                self.eq_proc.reset();
+                self.samples.clear();
+                self.buf_pos = 0;
+                return Err(rodio::source::SeekError::NotSupported {
+                    underlying_source: "symphonia",
+                });
+            }
+        };
         self.decoder.reset();
         self.eq_proc.reset();
         self.samples.clear();
@@ -2597,8 +2605,8 @@ pub async fn download_audio_to_file(
                 let mut was_cancelled = false;
                 let mut last_touch = Instant::now();
                 loop {
-                    let chunk_fut = resp.chunk();
-                    let next = match cancel {
+                    let chunk_fut = tokio::time::timeout(Duration::from_secs(15), resp.chunk());
+                    let timed = match cancel {
                         Some(c) => tokio::select! {
                             biased;
                             _ = c.cancelled() => {
@@ -2608,6 +2616,15 @@ pub async fn download_audio_to_file(
                             r = chunk_fut => r,
                         },
                         None => chunk_fut.await,
+                    };
+                    let next = match timed {
+                        Ok(next) => next,
+                        Err(_) => {
+                            // A silently stalled connection must not keep the worker (and the
+                            // "downloading" indicator) alive until the 30-minute reaper.
+                            stream_err = Some(anyhow::anyhow!("{}", t!("err-audio-read-timeout")));
+                            break;
+                        }
                     };
                     match next.transpose() {
                         Some(Ok(chunk)) => {
