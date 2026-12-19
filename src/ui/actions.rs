@@ -1,7 +1,7 @@
 //! Centralized CPUI actions and global keyboard shortcut bindings (`Keymap`).
 
 use cpui::i18n::Message;
-use cpui::{Keymap, Ui, t};
+use cpui::{Keymap, KeymapProblem, Ui, t};
 
 use crate::state::NavTab;
 use crate::ui::BlmApp;
@@ -38,7 +38,7 @@ pub(super) const SETTINGS_SHORTCUTS: &[ShortcutEntry] = &[
 ];
 
 /// Builds the default CPUI [`Keymap`] shared by all application windows.
-pub(super) fn build_keymap() -> Keymap {
+pub(super) fn default_keymap() -> Keymap {
     Keymap::new()
         .bind("space", AppAction::PlayPause)
         .bind("mod-[", AppAction::PrevTrack)
@@ -48,6 +48,25 @@ pub(super) fn build_keymap() -> Keymap {
         .bind("mod-l", AppAction::ToggleDesktopLyrics)
         .bind("mod-shift-m", AppAction::ToggleMini)
         .bind("mod-,", AppAction::OpenSettings)
+}
+
+/// Applies the user's `action = key, key` overrides on top of the defaults.
+pub(super) fn build_keymap(overrides: &str) -> Keymap {
+    if overrides.trim().is_empty() {
+        default_keymap()
+    } else {
+        default_keymap().with_overrides::<AppAction>(overrides).0
+    }
+}
+
+/// Parses `text` into a keymap plus the lines that could not be applied.
+pub(super) fn parse_keymap(text: &str) -> (Keymap, Vec<KeymapProblem>) {
+    default_keymap().with_overrides::<AppAction>(text)
+}
+
+/// Renders the default bindings in the same text format [`parse_keymap`] accepts.
+pub(super) fn default_keymap_text() -> String {
+    default_keymap().to_text::<AppAction>()
 }
 
 impl BlmApp {
@@ -87,6 +106,54 @@ impl BlmApp {
                 self.toggle_mini_mode();
             }
             self.state.active_tab = NavTab::Settings;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpui::{Action, Shortcut};
+
+    #[test]
+    fn keymap_overrides_rebind_and_disable() {
+        assert_eq!(
+            default_keymap().keys(AppAction::ToggleMute).next(),
+            Shortcut::parse("mod-m")
+        );
+
+        // A line with no keys disables the action.
+        assert_eq!(
+            build_keymap("toggle_mute =")
+                .keys(AppAction::ToggleMute)
+                .next(),
+            None
+        );
+
+        // A rebound action keeps new keys; untouched actions keep their defaults.
+        let rebound = build_keymap("focus_search = mod-k");
+        assert_eq!(
+            rebound.keys(AppAction::FocusSearch).next(),
+            Shortcut::parse("mod-k")
+        );
+        assert_eq!(
+            rebound.keys(AppAction::OpenSettings).next(),
+            Shortcut::parse("mod-,")
+        );
+    }
+
+    #[test]
+    fn default_keymap_text_round_trips() {
+        let text = default_keymap_text();
+        let (parsed, problems) = parse_keymap(&text);
+        assert!(problems.is_empty(), "unexpected problems: {problems:?}");
+        for action in AppAction::all() {
+            assert_eq!(
+                parsed.keys(*action).collect::<Vec<_>>(),
+                default_keymap().keys(*action).collect::<Vec<_>>(),
+                "action {:?}",
+                action.name()
+            );
         }
     }
 }

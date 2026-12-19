@@ -347,7 +347,9 @@ impl BlmApp {
         let mut opts = Options::new(t!("app-title").to_string())
             .app_id("io.blmrs.blm-rs")
             .locale(self.state.persisted.settings.language.to_cpui_locale())
-            .keymap(actions::build_keymap())
+            .keymap(actions::build_keymap(
+                &self.state.persisted.settings.keymap_overrides,
+            ))
             .text_scale(TextScale::Fixed(self.state.clamped_text_scale()))
             .size(1220, 780)
             .min_size(700, 560)
@@ -1293,7 +1295,7 @@ mod ui_render_tests {
     fn new_harness(app: BlmApp) -> Harness<BlmApp> {
         let (_, dark) = theme::build_themes(ThemePreset::Classic);
         let mut h = Harness::with(Setup::new().size(1220.0, 780.0).theme(dark), app);
-        h.ctx.set_keymap(actions::build_keymap());
+        h.ctx.set_keymap(actions::build_keymap(""));
         h.frame();
         h
     }
@@ -1649,7 +1651,7 @@ mod ui_render_tests {
         let mut ctx = cpui::Context::new(dark);
         ctx.set_themes(light, dark);
         ctx.set_appearance(Appearance::Dark);
-        ctx.set_keymap(actions::build_keymap());
+        ctx.set_keymap(actions::build_keymap(""));
 
         // 0. Discover — Segmented tabs + Virtualized `ui.list` with scrollbar_gutter
         app.state.active_tab = NavTab::Discover;
@@ -1719,7 +1721,7 @@ mod ui_render_tests {
         let mut mini_ctx = cpui::Context::new(dark);
         mini_ctx.set_themes(light, dark);
         mini_ctx.set_appearance(Appearance::Dark);
-        mini_ctx.set_keymap(actions::build_keymap());
+        mini_ctx.set_keymap(actions::build_keymap(""));
         mini_ctx.frame(&mut mini_target, &mut app);
         mini_ctx.frame(&mut mini_target, &mut app);
         dump_snapshot(mini_target.snapshot(), "06_mini_player.png");
@@ -1850,7 +1852,7 @@ mod ui_render_tests {
             Setup::new().size(700.0, 600.0).theme(dark),
             sample_app_with_lyrics(),
         );
-        h.ctx.set_keymap(actions::build_keymap());
+        h.ctx.set_keymap(actions::build_keymap(""));
         h.frame();
 
         // 1. Open modal blocks global shortcuts (Ctrl+M mute, Ctrl+Shift+M mini)

@@ -299,12 +299,14 @@ settings-download-dir-reset = Reset Default
 settings-download-dir-open = Open Downloads
 settings-download-dialog-title = Choose Music Download Folder
 settings-shortcuts-title = Keyboard Shortcuts
+settings-shortcuts-customize-title = Customize
+settings-shortcuts-customize-hint = One action per line: action = key, key. Leave the keys empty to disable it.
+settings-shortcuts-reset = Reset to Defaults
 settings-about-title = About blm-rs
 settings-about-desc = Unofficial Bilibili Music desktop client (GPL-3.0-only)
 settings-about-copyright = Copyright (C) 2026 blm-rs contributors
 settings-about-license = Licensed under the GNU General Public License v3.0 only, with ABSOLUTELY NO WARRANTY.
 settings-about-disclaimer = Unofficial third-party client; not affiliated with or endorsed by Bilibili. Bilibili and its logo are trademarks of their owner.
-settings-about-privacy = No telemetry. Cookies are encrypted with Windows DPAPI on Windows, or stored in the system keyring on macOS (Keychain) and Linux (Secret Service), with a 0600 private-file fallback when unavailable; lyrics queries are sent to LRCLIB and NetEase.
 settings-about-source-btn = Source Code
 settings-about-license-btn = View License
 

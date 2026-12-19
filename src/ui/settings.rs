@@ -8,7 +8,7 @@ use crate::audio::eq::{EQ_BANDS, EQ_LABELS, EqConfig};
 use crate::i18n::{audio_quality_msg, available_languages, eq_preset_msg, theme_preset_msg};
 use crate::models::{AudioQuality, CloseAction, ThemePreset};
 use crate::ui::BlmApp;
-use crate::ui::actions::SETTINGS_SHORTCUTS;
+use crate::ui::actions::{SETTINGS_SHORTCUTS, build_keymap, default_keymap_text, parse_keymap};
 
 impl BlmApp {
     pub(super) fn render_equalizer_page(&mut self, ui: &mut Ui<'_>) {
@@ -239,6 +239,57 @@ impl BlmApp {
                                 });
                             }
                         });
+
+                        ui.separator();
+                        ui.text(t!("settings-shortcuts-customize-title"))
+                            .text_sm()
+                            .font_medium();
+                        ui.text(t!("settings-shortcuts-customize-hint"))
+                            .text_sm()
+                            .muted();
+
+                        let default_text = default_keymap_text();
+                        let stored = &self.state.persisted.settings.keymap_overrides;
+                        let mut text = if stored.trim().is_empty() {
+                            default_text.clone()
+                        } else {
+                            stored.clone()
+                        };
+                        let changed = ui
+                            .textarea(&mut text)
+                            .multiline(9)
+                            .mono()
+                            .no_wrap()
+                            .w_fill()
+                            .changed();
+                        if changed {
+                            let saved = if text == default_text {
+                                String::new()
+                            } else {
+                                text.clone()
+                            };
+                            self.state.persisted.settings.keymap_overrides = saved;
+                            self.state.save_persisted();
+                            ui.set_keymap(parse_keymap(&text).0);
+                        }
+                        let (_, problems) = parse_keymap(&text);
+                        for problem in &problems {
+                            ui.row().items_center().gap(6).children(|ui| {
+                                ui.icon(IconName::Warning).size(12).text_color(accent);
+                                ui.text(problem.to_string()).text_sm().muted();
+                            });
+                        }
+                        if ui
+                            .button(t!("settings-shortcuts-reset"))
+                            .outline()
+                            .small()
+                            .icon(IconName::RotateCcw)
+                            .clicked()
+                        {
+                            self.state.persisted.settings.keymap_overrides.clear();
+                            self.state.save_persisted();
+                            ui.set_keymap(build_keymap(""));
+                        }
                     });
 
                     // About Card
@@ -251,7 +302,6 @@ impl BlmApp {
                         ui.text(t!("settings-about-copyright")).text_sm().muted();
                         ui.text(t!("settings-about-license")).text_sm().muted();
                         ui.text(t!("settings-about-disclaimer")).text_sm().muted();
-                        ui.text(t!("settings-about-privacy")).text_sm().muted();
                         ui.flow().gap(8).children(|ui| {
                             if ui
                                 .button(t!("settings-about-source-btn"))
