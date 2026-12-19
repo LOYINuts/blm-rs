@@ -168,10 +168,7 @@ async fn parse_bili_json(
 }
 
 fn host_is_allowed_bili_url(url: &reqwest::Url) -> bool {
-    if !matches!(url.scheme(), "https" | "http")
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
         return false;
     }
     let Some(host) = url.host_str() else {
@@ -1432,6 +1429,7 @@ mod tests {
         assert!(!check("https://evil.com\\.bilibili.com/"));
         assert!(!check("https://user@bilibili.com/video/BV1x"));
         assert!(!check("https://notbilibili.com/video/BV1x"));
+        assert!(!check("http://b23.tv/abc123"));
         assert!(!check("javascript:alert(1)"));
     }
 

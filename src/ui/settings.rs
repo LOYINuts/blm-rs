@@ -92,8 +92,10 @@ impl BlmApp {
                                     eq.enabled = true;
                                     changed = true;
                                 }
-                                let sign = if eq.gains_db[i] > 0.05 { "+" } else { "" };
-                                ui.text(format_args!("{sign}{:.1} dB", eq.gains_db[i]))
+                                let gain = eq.gains_db[i];
+                                let sign = if gain > 0.05 { "+" } else { "" };
+                                let gain_text = format!("{sign}{gain:.1}");
+                                ui.text(t!("eq-band-value", value = gain_text.as_str()))
                                     .w(68)
                                     .mono()
                                     .text_sm()

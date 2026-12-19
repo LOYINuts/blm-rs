@@ -309,7 +309,7 @@ impl BlmApp {
     }
 
     fn render_remove_linked_track_dialog(&mut self, ui: &mut Ui<'_>) {
-        let Some((pl_id, idx, title)) = self.remove_linked_track_target.clone() else {
+        let Some((pl_id, track_key, title)) = self.remove_linked_track_target.clone() else {
             return;
         };
         let confirmed = ui
@@ -322,7 +322,16 @@ impl BlmApp {
             .danger()
             .confirmed();
         if confirmed {
-            self.state.remove_track_from_playlist(&pl_id, idx);
+            let idx = self
+                .state
+                .persisted
+                .playlists
+                .iter()
+                .find(|p| p.id == pl_id)
+                .and_then(|p| p.tracks.iter().position(|t| t.unique_key() == track_key));
+            if let Some(idx) = idx {
+                self.state.remove_track_from_playlist(&pl_id, idx);
+            }
             self.remove_linked_track_target = None;
         } else if !ui.is_dialog_open("remove_linked_track") {
             self.remove_linked_track_target = None;

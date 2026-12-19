@@ -355,6 +355,7 @@ impl AppStorage {
         let legacy = self.legacy_state_path();
         let marker = self.legacy_migration_marker_path();
         let mut legacy_data: Option<PersistedData> = None;
+        let mut legacy_initial_ok: Option<bool> = None;
 
         if legacy.exists() {
             if marker.exists() {
@@ -374,10 +375,10 @@ impl AppStorage {
                                 auth: !self.auth_exists(),
                             };
                             let save_ok = mask.is_empty() || self.save_masked(&data, mask).is_ok();
-                            if save_ok {
-                                let _ = fs::write(&marker, b"1");
-                                let _ = fs::remove_file(&legacy);
-                            }
+                            // Finalize (write the marker and remove the legacy file) only after
+                            // the split files have been loaded and any restored slices re-saved,
+                            // so a failed restore cannot lose data that only existed in legacy.
+                            legacy_initial_ok = Some(save_ok);
                             legacy_data = Some(data);
                         }
                         Err(_) => issues.push(quarantine_issue(&legacy, true)),
@@ -440,8 +441,26 @@ impl AppStorage {
             history: Arc::new(history),
             cookies,
         };
-        if !restored.is_empty() {
-            let _ = self.save_masked(&data, restored);
+        let restore_ok = if restored.is_empty() {
+            true
+        } else if let Err(err) = self.save_masked(&data, restored) {
+            crate::logging::warn(format!(
+                "Failed to persist restored legacy data; keeping legacy state.json for retry: {err}"
+            ));
+            false
+        } else {
+            true
+        };
+        if let Some(initial_ok) = legacy_initial_ok {
+            let complete = if restored.is_empty() {
+                initial_ok
+            } else {
+                restore_ok
+            };
+            if complete {
+                let _ = fs::write(&marker, b"1");
+                let _ = fs::remove_file(&legacy);
+            }
         }
 
         LoadReport { data, issues }
@@ -627,7 +646,15 @@ impl AppStorage {
         if cookies.is_empty() {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             if let Err(err) = auth_keyring::delete(&self.data_dir) {
+                // The OS keyring still holds the signed-out credentials. Shadow them with an
+                // empty private fallback file so the next launch stays logged out instead of
+                // silently resurrecting the stale keyring secret.
                 self.warn_keyring_fallback(&err);
+                let payload = encode_auth_payload(cookies)?;
+                write_bytes_atomic_inner(&auth_path, &payload, true)?;
+                self.remove_undecryptable_auth_backups();
+                self.remove_auth_quarantine_backups();
+                return Ok(());
             }
             remove_file_if_exists(&auth_path).context("Failed to remove auth file")?;
             self.remove_undecryptable_auth_backups();
@@ -827,7 +854,12 @@ impl AppStorage {
                                 }
                             }
                         }
-                        auth_keyring::Read::Missing | auth_keyring::Read::Unavailable => {
+                        auth_keyring::Read::Missing => HashMap::new(),
+                        auth_keyring::Read::Unavailable => {
+                            issues.push(LoadIssue {
+                                file_name: issue_file_name(&path),
+                                kind: LoadIssueKind::AuthKeyringUnavailable,
+                            });
                             HashMap::new()
                         }
                     }
@@ -1070,12 +1102,23 @@ mod auth_keyring {
         Unavailable,
     }
 
-    fn entry() -> Result<Entry, String> {
-        Entry::new(SERVICE, ACCOUNT).map_err(|err| err.to_string())
+    /// Derives a stable per-profile keyring account from the data directory so portable and
+    /// installed copies never share or overwrite each other's Bilibili credentials.
+    fn account(data_dir: &Path) -> String {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in data_dir.to_string_lossy().as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        format!("{ACCOUNT}-{hash:016x}")
     }
 
-    pub fn read(_data_dir: &Path) -> Read {
-        let entry = match entry() {
+    fn entry(data_dir: &Path) -> Result<Entry, String> {
+        Entry::new(SERVICE, &account(data_dir)).map_err(|err| err.to_string())
+    }
+
+    pub fn read(data_dir: &Path) -> Read {
+        let entry = match entry(data_dir) {
             Ok(entry) => entry,
             Err(_) => return Read::Unavailable,
         };
@@ -1086,12 +1129,14 @@ mod auth_keyring {
         }
     }
 
-    pub fn write(_data_dir: &Path, secret: &str) -> Result<(), String> {
-        entry()?.set_password(secret).map_err(|err| err.to_string())
+    pub fn write(data_dir: &Path, secret: &str) -> Result<(), String> {
+        entry(data_dir)?
+            .set_password(secret)
+            .map_err(|err| err.to_string())
     }
 
-    pub fn delete(_data_dir: &Path) -> Result<(), String> {
-        match entry()?.delete_credential() {
+    pub fn delete(data_dir: &Path) -> Result<(), String> {
+        match entry(data_dir)?.delete_credential() {
             Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
             Err(err) => Err(err.to_string()),
         }
@@ -2230,6 +2275,61 @@ mod tests {
                 .any(|issue| issue.kind == LoadIssueKind::AuthKeyringUnavailable)
         );
 
+        auth_keyring::set_unavailable(&dir, false);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn test_logout_shadows_keyring_when_delete_unavailable() {
+        let dir = std::env::temp_dir().join(format!(
+            "blm_keyring_logout_shadow_test_{}_{}",
+            now_unix_secs(),
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        auth_keyring::set_unavailable(&dir, false);
+        let storage = AppStorage::for_dir(dir.clone());
+
+        let mut data = PersistedData::default();
+        data.cookies
+            .insert("SESSDATA".to_string(), "stale-secret".to_string());
+        storage.save_masked(&data, SaveMask::auth()).unwrap();
+        assert!(auth_persisted(&storage));
+
+        // Signing out while the keyring cannot be cleared must not leave the old
+        // keyring secret able to log the user back in on the next launch.
+        auth_keyring::set_unavailable(&dir, true);
+        let mut logged_out = data;
+        logged_out.cookies.clear();
+        storage.save_masked(&logged_out, SaveMask::auth()).unwrap();
+        assert!(storage.auth_path().exists());
+
+        auth_keyring::set_unavailable(&dir, false);
+        let report = AppStorage::for_dir(dir.clone()).load_with_report();
+        assert!(report.data.cookies.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn test_missing_fallback_with_unavailable_keyring_reports_issue() {
+        let dir = std::env::temp_dir().join(format!(
+            "blm_keyring_missing_unavailable_test_{}_{}",
+            now_unix_secs(),
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        auth_keyring::set_unavailable(&dir, true);
+        let storage = AppStorage::for_dir(dir.clone());
+        let report = storage.load_with_report();
+        assert!(report.data.cookies.is_empty());
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|issue| issue.kind == LoadIssueKind::AuthKeyringUnavailable)
+        );
         auth_keyring::set_unavailable(&dir, false);
         let _ = fs::remove_dir_all(&dir);
     }

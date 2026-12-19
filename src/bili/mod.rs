@@ -434,6 +434,7 @@ impl BiliClient {
         &self,
         cookie: &str,
         absorb: bool,
+        auth_gen: u64,
     ) -> Result<(Option<BiliUser>, Option<WbiKeys>)> {
         let mut req = self
             .http
@@ -442,7 +443,6 @@ impl BiliClient {
             req = req.header(COOKIE, cookie);
         }
 
-        let auth_gen = self.auth_gen.load(Ordering::Acquire);
         let resp = req.send().await.map_err(|err| {
             let detail = err.to_string();
             anyhow::anyhow!("{}", t!("err-bili-nav-request", err = detail.as_str()))
@@ -553,7 +553,8 @@ impl BiliClient {
             merged.insert(k.clone(), v.clone());
         }
         let header = format_cookie_header(&merged);
-        self.fetch_nav_raw(&header, false).await
+        let auth_gen = self.auth_gen.load(Ordering::Acquire);
+        self.fetch_nav_raw(&header, false, auth_gen).await
     }
 
     pub(crate) fn set_wbi_keys_sync(&self, keys: WbiKeys) {
@@ -592,8 +593,9 @@ impl BiliClient {
 
     pub async fn fetch_nav_and_refresh_wbi(&self) -> Result<Option<BiliUser>> {
         self.ensure_buvid().await;
+        let auth_gen = self.auth_gen.load(Ordering::Acquire);
         let cookie = self.cookie_header_sync();
-        let (user, keys) = self.fetch_nav_raw(&cookie, true).await?;
+        let (user, keys) = self.fetch_nav_raw(&cookie, true, auth_gen).await?;
         if let Some(k) = keys {
             self.set_wbi_keys_sync(k);
         }
@@ -609,8 +611,9 @@ impl BiliClient {
             return Ok(k);
         }
         self.ensure_buvid().await;
+        let auth_gen = self.auth_gen.load(Ordering::Acquire);
         let cookie = self.cookie_header_sync();
-        let (_user, keys) = self.fetch_nav_raw(&cookie, true).await?;
+        let (_user, keys) = self.fetch_nav_raw(&cookie, true, auth_gen).await?;
         let keys = keys.ok_or_else(|| anyhow::anyhow!("{}", t!("err-bili-wbi-missing")))?;
         self.set_wbi_keys_sync(keys.clone());
         Ok(keys)

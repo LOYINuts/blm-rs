@@ -135,7 +135,8 @@ pub struct BlmApp {
     pub(super) rename_playlist_draft: String,
     pub(super) rename_playlist_err: String,
     pub(super) delete_playlist_target: Option<(String, String)>,
-    pub(super) remove_linked_track_target: Option<(String, usize, String)>,
+    /// `(playlist_id, track_unique_key, title)` for a pending linked-playlist removal.
+    pub(super) remove_linked_track_target: Option<(String, String, String)>,
     pub(super) delete_download_target: Option<(String, String)>,
     pub(super) clear_history_confirm_open: bool,
     pub(super) clear_queue_confirm_open: bool,
@@ -515,8 +516,9 @@ impl BlmApp {
             self.dismiss_all_modals();
             self.pending_resize = Some(self.mini_window_size());
         } else {
-            let scale = self.state.ui_scale();
-            self.pending_resize = Some(((1220.0 * scale).round(), (780.0 * scale).round()));
+            // Restore the launch content size (logical pixels); window size is not scaled by the
+            // text-scale setting, so scaling here would grow the window on every mini round-trip.
+            self.pending_resize = Some((1220.0, 780.0));
             if self.always_on_top {
                 self.always_on_top = false;
                 self.pending_always_on_top = Some(false);
@@ -679,6 +681,7 @@ impl BlmApp {
                 let bili_fav_count = self.state.bili_fav_folders.len();
                 let q_len = self.state.queue.len();
                 let dl_len = self.state.persisted.downloads.len();
+                let history_len = self.state.persisted.history.len();
                 let eq_on = self.state.persisted.settings.eq.enabled;
 
                 for (tab, label, icon, count) in [
@@ -694,7 +697,12 @@ impl BlmApp {
                         IconName::Star,
                         bili_fav_count,
                     ),
-                    (NavTab::History, t!("nav-history"), IconName::History, 0),
+                    (
+                        NavTab::History,
+                        t!("nav-history"),
+                        IconName::History,
+                        history_len,
+                    ),
                     (NavTab::Queue, t!("nav-queue"), IconName::List, q_len),
                     (
                         NavTab::Downloads,
@@ -1586,6 +1594,47 @@ mod ui_render_tests {
         h.frame();
         assert!(h.find(Role::Heading, "我喜欢的音乐").is_some());
         assert!(h.find(Role::Button, "重命名").is_none());
+
+        h.app.state.audio.shutdown();
+    }
+
+    #[test]
+    fn test_ui_remove_from_linked_playlist_confirms_and_removes() {
+        let _guard = lock_ui_lang_test();
+        let mut app = sample_app_with_lyrics();
+        let track = app.state.current_track.clone().expect("current track");
+        std::sync::Arc::make_mut(&mut app.state.persisted.playlists).push(
+            crate::models::Playlist {
+                id: "linked_pl".to_string(),
+                name: "Linked Mix".to_string(),
+                tracks: vec![track],
+                created_at: 1,
+                linked_fav_id: Some(4242),
+            },
+        );
+        app.state.active_tab = NavTab::Playlists;
+        app.state.playlist_selection =
+            crate::state::PlaylistSelection::Playlist("linked_pl".to_string());
+        let mut h = new_harness(app);
+
+        // Removing a track from a linked playlist asks for confirmation first.
+        h.click(Role::Button, "移除");
+        h.frame();
+        assert!(h.app.remove_linked_track_target.is_some());
+        assert!(h.find(Role::Heading, "从 B 站收藏夹移除曲目？").is_some());
+        assert_eq!(h.app.state.persisted.playlists[0].tracks.len(), 1);
+
+        // Confirming removes it from the local playlist (remote sync needs login).
+        let confirm = h
+            .all(Role::Button)
+            .into_iter()
+            .rfind(|el| el.name() == Some("移除"))
+            .expect("dialog confirm button");
+        let center = confirm.center();
+        h.click_at(center);
+        h.frame();
+        assert!(h.app.remove_linked_track_target.is_none());
+        assert!(h.app.state.persisted.playlists[0].tracks.is_empty());
 
         h.app.state.audio.shutdown();
     }
