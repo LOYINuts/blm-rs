@@ -1,4 +1,4 @@
-//! CPUI 0.3 desktop interface for blm-rs.
+//! CPUI 0.4 desktop interface for blm-rs.
 //!
 //! Organized into focused submodules:
 //! - [`actions`]: Centralized `cpui::actions!` commands and global `Keymap` shortcuts.

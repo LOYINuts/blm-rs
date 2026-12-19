@@ -2534,7 +2534,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-Applies to: cpui 0.3.0, cpui-desktop 0.3.0, cpui-icons 0.3.0, cpui-render 0.3.0, cpui-test 0.3.0
+Applies to: cpui 0.4.0, cpui-desktop 0.4.0, cpui-icons 0.4.0, cpui-render 0.4.0, cpui-test 0.4.0
 ================================================================================
 
 Apache License
@@ -2740,7 +2740,7 @@ Apache License
    limitations under the License.
 
 ================================================================================
-Applies to: cpui 0.3.0, cpui-desktop 0.3.0, cpui-icons 0.3.0, cpui-render 0.3.0
+Applies to: cpui 0.4.0, cpui-desktop 0.4.0, cpui-icons 0.4.0, cpui-render 0.4.0
 ================================================================================
 
 CPUI
@@ -2757,7 +2757,7 @@ The license does not grant permission to use the CPUI name or logo; see
 https://github.com/DEEIX-AI/cpui/blob/main/TRADEMARKS.md.
 
 ================================================================================
-Applies to: cpui-test 0.3.0
+Applies to: cpui-test 0.4.0
 ================================================================================
 
 CPUI

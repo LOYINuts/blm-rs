@@ -1,5 +1,5 @@
 //! blm-rs: An unofficial lightweight, portable, native Bilibili Music desktop client
-//! built with Rust, CPUI 0.3, Symphonia, and Rodio.
+//! built with Rust, CPUI 0.4, Symphonia, and Rodio.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
