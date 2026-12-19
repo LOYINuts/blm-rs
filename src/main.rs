@@ -49,10 +49,10 @@ fn persist_startup_error(detail: &str) {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Prevent duplicate audio instances: if another blm-rs is already open, focus it and exit.
-    let single = match SingleInstance::acquire("io.blmrs.blm-rs") {
-        Ok(Acquired::Held(instance)) => Some(instance),
+    let (single, lock_error) = match SingleInstance::acquire("io.blmrs.blm-rs") {
+        Ok(Acquired::Held(instance)) => (Some(instance), None),
         Ok(Acquired::Forwarded) => return Ok(()),
-        Err(_) => None,
+        Err(err) => (None, Some(err.to_string())),
     };
 
     // Resolve storage once before UI startup so early panics are logged without duplicate dir
@@ -60,6 +60,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let storage = storage::AppStorage::new()?;
     logging::init(storage.data_dir());
     logging::info(format!("starting blm-rs v{}", env!("CARGO_PKG_VERSION")));
+    if let Some(err) = lock_error {
+        logging::warn(format!(
+            "single-instance lock unavailable; continuing without it: {err}"
+        ));
+    }
 
     let icon = ui::theme::load_app_icon();
     // Tray is created inside `App::update` once the platform event loop is running (required on
