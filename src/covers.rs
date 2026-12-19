@@ -76,13 +76,13 @@ impl CoverDb {
         }
         let conn = match Self::init_conn(path) {
             Ok(c) => c,
-            Err(_) => {
-                // Pure cache DB: recover cleanly by recreating if corrupted on disk. Stale
-                // rollback journal/WAL sidecars left by the failed open would be replayed into
-                // the fresh database, so remove them alongside the main file.
+            // Only a genuinely corrupt/incompatible DB is safe to delete. A BUSY/CANTOPEN error
+            // (e.g. another instance is vacuuming) must not unlink a live cache database.
+            Err(err) if is_db_corruption(&err) => {
                 remove_db_files(path);
                 Self::init_conn(path).ok()?
             }
+            Err(_) => return None,
         };
         let used: i64 = conn
             .query_row("SELECT COALESCE(SUM(size_bytes), 0) FROM covers", [], |r| {
@@ -233,6 +233,13 @@ impl CoverDb {
             self.total_bytes.store(0, Ordering::Relaxed);
         }
     }
+}
+
+fn is_db_corruption(err: &rusqlite::Error) -> bool {
+    matches!(
+        err.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+    )
 }
 
 fn remove_db_files(path: &Path) {
