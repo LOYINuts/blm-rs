@@ -31,8 +31,8 @@ use crate::models::{
     SearchItem, Track, VideoDetail, sanitize_cover_url,
 };
 use crate::storage::{
-    AppStorage, LoadIssueKind, LoadReport, PersistedData, SaveMask, SavePatch, now_unix_secs,
-    sanitize_download_filename,
+    AppStorage, LoadIssueKind, LoadReport, PersistedData, SaveMask, SavePatch, SliceSaveRefused,
+    now_unix_secs, sanitize_download_filename,
 };
 use crate::wake::{WakeCallback, WakeSlot, new_wake_slot, notify_wake};
 
@@ -735,9 +735,33 @@ impl AppState {
                         }
                     }
                     Err(err) => {
-                        crate::logging::error(format!("Failed to save data files: {err:#}"));
-                        retry_patch = Some((seqs, patch));
-                        retry_delay = (retry_delay * 2).min(Duration::from_secs(30));
+                        if let Some(refused) = err.downcast_ref::<SliceSaveRefused>() {
+                            // Permanent (startup-load) refusal: retrying the same slice can never
+                            // succeed this session, so acknowledge it instead of backing off forever.
+                            crate::logging::warn(format!(
+                                "Skipping save: {}. Changes to that file will not persist this session.",
+                                refused.message
+                            ));
+                            retry_delay = Duration::from_millis(500);
+                            if let Ok(mut p) = pending.lock() {
+                                if p.0[0] <= seqs[0] {
+                                    p.1.settings = false;
+                                }
+                                if p.0[1] <= seqs[1] {
+                                    p.1.library = false;
+                                }
+                                if p.0[2] <= seqs[2] {
+                                    p.1.history = false;
+                                }
+                                if p.0[3] <= seqs[3] {
+                                    p.1.auth = false;
+                                }
+                            }
+                        } else {
+                            crate::logging::error(format!("Failed to save data files: {err:#}"));
+                            retry_patch = Some((seqs, patch));
+                            retry_delay = (retry_delay * 2).min(Duration::from_secs(30));
+                        }
                     }
                 }
             }
@@ -1085,31 +1109,63 @@ impl AppState {
             self.history_last_flush = Instant::now();
             mask.merge(SaveMask::history());
         }
-        if !mask.is_empty()
-            && let Err(err) = self.storage.save_masked_seq(&self.persisted, mask, seq)
-        {
-            crate::logging::error(format!("Failed to save data files synchronously: {err:#}"));
-            if let Ok(mut pending) = self.pending_save.lock() {
-                pending.1.merge(mask);
+        if mask.is_empty() {
+            return;
+        }
+        // Persist off the CPUI thread so quitting never stalls on a slow disk, but wait a bounded
+        // time for the write so a normal exit still flushes. If it overruns, the process exits and
+        // the OS reclaims the worker rather than freezing the UI.
+        let storage = self.storage.clone();
+        let data = self.persisted.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawn = std::thread::Builder::new()
+            .name("blm-final-save".to_string())
+            .spawn(move || {
+                let _ = tx.send(storage.save_masked_seq(&data, mask, seq));
+            });
+        let outcome = match spawn {
+            Ok(_worker) => match rx.recv_timeout(Duration::from_secs(2)) {
+                Ok(result) => Some(result),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    crate::logging::warn(
+                        "Final save timed out after 2s; exiting without full persistence",
+                    );
+                    None
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    crate::logging::error("Final save worker exited without reporting a result");
+                    Some(Err(anyhow::anyhow!("final save worker panicked")))
+                }
+            },
+            Err(err) => {
+                // Thread spawn failed (resource exhaustion): fall back to an inline write.
+                crate::logging::warn(format!(
+                    "Could not spawn final save worker ({err}); saving inline"
+                ));
+                Some(self.storage.save_masked_seq(&self.persisted, mask, seq))
             }
-            if history_included {
-                self.history_dirty = true;
-                self.history_last_flush = previous_history_flush;
+        };
+        if let Some(Err(err)) = outcome {
+            Self::log_final_save_error(&err);
+            if err.downcast_ref::<SliceSaveRefused>().is_none() {
+                // Transient failure: re-arm the mask (and history dirty flag) so the next call,
+                // typically the final one from `Drop`, retries the failed slices.
+                if let Ok(mut pending) = self.pending_save.lock() {
+                    pending.1.merge(mask);
+                }
+                if history_included {
+                    self.history_dirty = true;
+                    self.history_last_flush = previous_history_flush;
+                }
             }
-            // Re-queue through the async saver so the failed slice is retried promptly.
-            let patch = SavePatch {
-                settings: mask.settings.then(|| self.persisted.settings.clone()),
-                library: mask.library.then(|| {
-                    (
-                        Arc::clone(&self.persisted.favorites),
-                        Arc::clone(&self.persisted.playlists),
-                        Arc::clone(&self.persisted.downloads),
-                    )
-                }),
-                history: mask.history.then(|| Arc::clone(&self.persisted.history)),
-                auth: mask.auth.then(|| self.persisted.cookies.clone()),
-            };
-            self.enqueue_save(mask, patch);
+        }
+    }
+
+    fn log_final_save_error(err: &anyhow::Error) {
+        if let Some(refused) = err.downcast_ref::<SliceSaveRefused>() {
+            crate::logging::warn(format!("Skipping final save: {}", refused.message));
+        } else {
+            crate::logging::error(format!("Failed to save data files on exit: {err:#}"));
         }
     }
 

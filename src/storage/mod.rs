@@ -78,6 +78,26 @@ struct LibraryFileRef<'a> {
 
 type LibrarySlice<'a> = (&'a [Track], &'a [Playlist], &'a [DownloadRecord], u64);
 
+/// File names backing each persistence slice, indexed `[settings, library, history, auth]`.
+const SLICE_FILE_NAMES: [&str; 4] = ["settings.json", "library.json", "history.json", "auth.json"];
+
+/// Returned when a save skipped one or more slices because their file failed to load at startup.
+/// Retrying cannot succeed until the next launch loads a clean file, so callers should acknowledge
+/// (drop) the affected slices instead of looping on the same permanent failure.
+#[derive(Debug, Clone)]
+pub struct SliceSaveRefused {
+    /// Human-readable summary naming the refused files.
+    pub message: String,
+}
+
+impl std::fmt::Display for SliceSaveRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for SliceSaveRefused {}
+
 /// Shared favorites + playlists + downloads snapshot carried by a [`SavePatch`].
 pub type LibraryPatch = (
     Arc<Vec<Track>>,
@@ -581,75 +601,84 @@ impl AppStorage {
         auth: Option<(&HashMap<String, String>, u64)>,
     ) -> Result<()> {
         fs::create_dir_all(&self.data_dir).context("Failed to ensure data dir")?;
-        let mut first_err: Option<Error> = None;
+        let mut io_err: Option<Error> = None;
+        let mut refused = [false; 4];
         let load_failed = *self
             .load_failed
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let refuse = |idx: usize, path: PathBuf, first_err: &mut Option<Error>| {
-            if load_failed[idx] {
-                first_err.get_or_insert_with(|| {
-                    anyhow::anyhow!(
-                        "Refusing to overwrite {} because it failed to load at startup",
-                        path.display()
-                    )
-                });
-                true
+        if let Some((settings, seq)) = settings {
+            if load_failed[0] {
+                refused[0] = true;
             } else {
-                false
-            }
-        };
-        if let Some((settings, seq)) = settings
-            && !refuse(0, self.settings_path(), &mut first_err)
-        {
-            match write_json_atomic(&self.settings_path(), settings) {
-                Ok(()) => written[0] = written[0].max(seq),
-                Err(err) => {
-                    first_err.get_or_insert(err);
+                match write_json_atomic(&self.settings_path(), settings) {
+                    Ok(()) => written[0] = written[0].max(seq),
+                    Err(err) => {
+                        io_err.get_or_insert(err);
+                    }
                 }
             }
         }
-        if let Some((favorites, playlists, downloads, seq)) = library
-            && !refuse(1, self.library_path(), &mut first_err)
-        {
-            match write_json_atomic(
-                &self.library_path(),
-                &LibraryFileRef {
-                    favorites,
-                    playlists,
-                    downloads,
-                },
-            ) {
-                Ok(()) => written[1] = written[1].max(seq),
-                Err(err) => {
-                    first_err.get_or_insert(err);
+        if let Some((favorites, playlists, downloads, seq)) = library {
+            if load_failed[1] {
+                refused[1] = true;
+            } else {
+                match write_json_atomic(
+                    &self.library_path(),
+                    &LibraryFileRef {
+                        favorites,
+                        playlists,
+                        downloads,
+                    },
+                ) {
+                    Ok(()) => written[1] = written[1].max(seq),
+                    Err(err) => {
+                        io_err.get_or_insert(err);
+                    }
                 }
             }
         }
-        if let Some((history, seq)) = history
-            && !refuse(2, self.history_path(), &mut first_err)
-        {
-            match write_json_atomic(&self.history_path(), history) {
-                Ok(()) => written[2] = written[2].max(seq),
-                Err(err) => {
-                    first_err.get_or_insert(err);
+        if let Some((history, seq)) = history {
+            if load_failed[2] {
+                refused[2] = true;
+            } else {
+                match write_json_atomic(&self.history_path(), history) {
+                    Ok(()) => written[2] = written[2].max(seq),
+                    Err(err) => {
+                        io_err.get_or_insert(err);
+                    }
                 }
             }
         }
-        if let Some((cookies, seq)) = auth
-            && !refuse(3, self.auth_path(), &mut first_err)
-        {
-            match self.write_auth_file(cookies) {
-                Ok(()) => written[3] = written[3].max(seq),
-                Err(err) => {
-                    first_err.get_or_insert(err);
+        if let Some((cookies, seq)) = auth {
+            if load_failed[3] {
+                refused[3] = true;
+            } else {
+                match self.write_auth_file(cookies) {
+                    Ok(()) => written[3] = written[3].max(seq),
+                    Err(err) => {
+                        io_err.get_or_insert(err);
+                    }
                 }
             }
         }
-        match first_err {
-            Some(err) => Err(err),
-            None => Ok(()),
+        if let Some(err) = io_err {
+            return Err(err);
         }
+        if refused.iter().any(|&r| r) {
+            let names: Vec<&str> = SLICE_FILE_NAMES
+                .iter()
+                .zip(refused)
+                .filter_map(|(name, refused)| refused.then_some(*name))
+                .collect();
+            return Err(Error::new(SliceSaveRefused {
+                message: format!(
+                    "Refusing to overwrite {} because it failed to load at startup",
+                    names.join(", ")
+                ),
+            }));
+        }
+        Ok(())
     }
 
     fn write_auth_file(&self, cookies: &HashMap<String, String>) -> Result<()> {
@@ -2051,7 +2080,13 @@ mod tests {
 
         let mut data = PersistedData::default();
         data.settings.volume = 0.8;
-        assert!(storage.save_masked(&data, SaveMask::settings()).is_err());
+        let refused = storage
+            .save_masked(&data, SaveMask::settings())
+            .expect_err("refused slice must fail the save")
+            .downcast_ref::<SliceSaveRefused>()
+            .expect("refusal must be a SliceSaveRefused, not transient I/O")
+            .clone();
+        assert!(refused.message.contains("settings.json"));
         assert!(storage.settings_path().is_dir());
         // Unrelated slices still save normally.
         storage.save_masked(&data, SaveMask::history()).unwrap();
