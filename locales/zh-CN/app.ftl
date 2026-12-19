@@ -308,6 +308,7 @@ shortcut-settings = 打开设置
 aria-progress = 播放进度
 aria-volume = 音量
 aria-eq-band = 均衡器 { $band } 频段
+eq-band-value = { $value } dB
 
 ## 播放条与迷你模式
 player-idle-hint = 点击任意曲目开始播放

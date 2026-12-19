@@ -347,7 +347,7 @@ impl BlmApp {
                                             .icon(IconName::MusicNote);
                                         g.item(NowPlayingTab::Queue, t!("nav-queue"))
                                             .icon(IconName::List)
-                                            .badge(queue_len);
+                                            .when(queue_len > 0, |it| it.badge(queue_len));
                                     });
 
                                 if active_np_tab == NowPlayingTab::Lyrics {

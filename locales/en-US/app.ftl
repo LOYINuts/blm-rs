@@ -320,6 +320,7 @@ shortcut-settings = Open Settings
 aria-progress = Playback Progress
 aria-volume = Volume
 aria-eq-band = Equalizer { $band }
+eq-band-value = { $value } dB
 
 ## Player bar & mini mode
 player-idle-hint = Pick any track to start playing

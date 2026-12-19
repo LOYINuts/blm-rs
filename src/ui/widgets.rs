@@ -882,18 +882,20 @@ impl BlmApp {
                         .find(|p| p.id == pl_id)
                         .is_some_and(|p| p.linked_fav_id.is_some());
                     if linked {
-                        let title = self
+                        let track = self
                             .state
                             .persisted
                             .playlists
                             .iter()
                             .find(|p| p.id == pl_id)
                             .and_then(|p| p.tracks.get(idx))
-                            .map(|t| t.title.clone());
-                        if let Some(title) = title {
+                            .cloned();
+                        if let Some(track) = track {
                             // Removing from a linked playlist also deletes the video from the
                             // user's Bilibili favorite folder; confirm before doing that.
-                            self.remove_linked_track_target = Some((pl_id.to_string(), idx, title));
+                            self.remove_linked_track_target =
+                                Some((pl_id.to_string(), track.unique_key(), track.title));
+                            ui.open_dialog("remove_linked_track");
                             return;
                         }
                     }
