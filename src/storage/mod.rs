@@ -656,6 +656,29 @@ impl AppStorage {
                 self.remove_auth_quarantine_backups();
                 return Ok(());
             }
+            // Credentials written by another Windows user/machine cannot be decrypted here; keep
+            // the file (and its backups) untouched so moving the drive back still works.
+            #[cfg(windows)]
+            if let Ok(existing) = read_file_bytes_retry(&auth_path)
+                && matches!(
+                    decode_auth_payload(&existing),
+                    Err(AuthDecodeError::DecryptFailed)
+                )
+            {
+                return Ok(());
+            }
+            // If the keyring is empty but a stale private fallback file cannot be removed, shadow
+            // it with an empty payload so the next launch does not resurrect the signed-out
+            // session from the leftover file.
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if let Err(err) = remove_file_if_exists(&auth_path) {
+                self.warn_keyring_fallback(&format!(
+                    "could not remove private fallback auth file: {err}"
+                ));
+                let payload = encode_auth_payload(cookies)?;
+                write_bytes_atomic_inner(&auth_path, &payload, true)?;
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             remove_file_if_exists(&auth_path).context("Failed to remove auth file")?;
             self.remove_undecryptable_auth_backups();
         } else {
@@ -2179,6 +2202,30 @@ mod tests {
         );
         // Successful decode makes the undecryptable backup stale; sign-out also removes any.
         assert!(!backups[0].exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_windows_empty_auth_save_preserves_undecryptable_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "blm_dpapi_empty_logout_test_{}_{}",
+            now_unix_secs(),
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let storage = AppStorage::for_dir(dir.clone());
+        let mut undecryptable = AUTH_DPAPI_MAGIC.to_vec();
+        undecryptable.extend_from_slice(b"ciphertext-from-another-pc");
+        fs::write(storage.auth_path(), &undecryptable).unwrap();
+
+        // An implicit empty-auth save (e.g. startup defaults / logout while not signed in on this
+        // machine) must not destroy credentials that belong to another Windows user or PC.
+        let data = PersistedData::default();
+        storage.save_masked(&data, SaveMask::auth()).unwrap();
+
+        assert!(storage.auth_path().exists());
+        assert_eq!(fs::read(storage.auth_path()).unwrap(), undecryptable);
         let _ = fs::remove_dir_all(&dir);
     }
 
