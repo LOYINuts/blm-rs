@@ -445,6 +445,9 @@ pub struct AppSettings {
     pub lyrics_enabled: bool,
     #[serde(default)]
     pub close_action: CloseAction,
+    /// User keymap overrides in CPUI's `action = key, key` text form; empty means defaults.
+    #[serde(default)]
+    pub keymap_overrides: String,
     #[serde(default)]
     pub eq: EqConfig,
 }
@@ -464,6 +467,7 @@ impl Default for AppSettings {
             text_scale: 1.0,
             lyrics_enabled: true,
             close_action: CloseAction::Ask,
+            keymap_overrides: String::new(),
             eq: EqConfig::default(),
         }
     }
