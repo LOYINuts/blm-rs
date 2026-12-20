@@ -48,8 +48,13 @@ pub fn reveal_in_file_manager(path: &Path) {
         // absolute first.
         let full = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         if full.is_file() {
-            let arg = format!("/select,\"{}\"", full.display());
-            let _ = Command::new("explorer").raw_arg(arg).spawn();
+            // Reject quotes/control chars so the path cannot break out of the `/select,"..."`
+            // raw argument and alter Explorer's command-line parsing.
+            let display = full.display().to_string();
+            if !display.contains('"') && !display.chars().any(char::is_control) {
+                let arg = format!("/select,\"{display}\"");
+                let _ = Command::new("explorer").raw_arg(arg).spawn();
+            }
         } else if let Some(parent) = full.parent().filter(|p| p.is_dir()) {
             let _ = Command::new("explorer").arg(parent).spawn();
         }

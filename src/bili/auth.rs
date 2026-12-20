@@ -101,7 +101,15 @@ impl BiliClient {
             .unwrap_or(-1);
 
         let status = match status_code {
-            0 => QrPollStatus::Success,
+            0 => {
+                if !set_cookies
+                    .get("SESSDATA")
+                    .is_some_and(|v| !v.trim().is_empty())
+                {
+                    bail!("{}", t!("err-bili-cookie-invalid"));
+                }
+                QrPollStatus::Success
+            }
             86101 => QrPollStatus::WaitingScan,
             86090 => QrPollStatus::ScannedWaitingConfirm,
             86038 => QrPollStatus::Expired,
@@ -176,6 +184,10 @@ fn normalize_sessdata_value(value: &str) -> Result<String> {
 fn insert_allowed_cookie(map: &mut HashMap<String, String>, k: &str, v: &str) -> Result<()> {
     let k = k.trim();
     let v = v.trim();
+    let v = v
+        .strip_prefix('"')
+        .and_then(|inner| inner.strip_suffix('"'))
+        .unwrap_or(v);
     if !is_allowed_cookie_name(k) || v.is_empty() {
         return Ok(());
     }
@@ -297,6 +309,9 @@ fn extract_curl_cookie_segment(raw: &str) -> Option<&str> {
                     continue;
                 }
                 let after = raw[after_needle..].trim_start();
+                // Windows cmd escapes quotes as `^"`, so strip a leading caret before looking for
+                // the opening quote.
+                let after = after.strip_prefix('^').unwrap_or(after);
                 if let Some(first) = after.chars().next() {
                     if first == '\'' || first == '"' {
                         if let Some(end) = find_unescaped_quote(&after[1..], first) {
@@ -569,6 +584,20 @@ mod tests {
             Some("cmd_csrf")
         );
         assert_eq!(from_cmd.get("buvid3").map(String::as_str), Some("cmd_b3"));
+
+        let cmd_b_curl = concat!(
+            "curl ^\"https://api.bilibili.com/x^\" ",
+            "-b ^\"SESSDATA=cmdb_tok; bili_jct=cmdb_csrf^\""
+        );
+        let from_cmd_b = parse_cookie_input(cmd_b_curl).expect("cmd curl -b paste");
+        assert_eq!(
+            from_cmd_b.get("SESSDATA").map(String::as_str),
+            Some("cmdb_tok")
+        );
+        assert_eq!(
+            from_cmd_b.get("bili_jct").map(String::as_str),
+            Some("cmdb_csrf")
+        );
 
         let json_export =
             r#"[{"name":"SESSDATA","value":"json_tok"},{"name":"DedeUserID","value":"99"}]"#;

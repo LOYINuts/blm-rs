@@ -432,14 +432,23 @@ impl BiliClient {
             if let Ok(parsed) = resp.json::<SpiResp>().await
                 && let Some(data) = parsed.data
                 && let (Some(b3), Some(b4)) = (
-                    data.b_3.filter(|s| !s.trim().is_empty()),
-                    data.b_4.filter(|s| !s.trim().is_empty()),
+                    data.b_3
+                        .filter(|s| is_valid_cookie_value(s.trim()))
+                        .map(|s| s.trim().to_string()),
+                    data.b_4
+                        .filter(|s| is_valid_cookie_value(s.trim()))
+                        .map(|s| s.trim().to_string()),
                 )
             {
                 let mut guard = self
                     .cookies
                     .write()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
+                // Re-check under the cookie write lock so a slow `/finger/spi` response cannot
+                // overwrite device cookies that a concurrent login/logout just replaced.
+                if self.auth_gen.load(Ordering::Acquire) != auth_gen {
+                    return;
+                }
                 // Replace both identifiers together so stale and fresh buvid values never mix.
                 guard.map.remove("buvid3");
                 guard.map.remove("buvid4");

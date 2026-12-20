@@ -607,6 +607,7 @@ err-lyric-netease-request = NetEase request failed: { $err }
 err-lyric-netease-http = NetEase returned HTTP { $status }
 err-lyric-netease-invalid = Invalid NetEase response JSON: { $err }
 err-lyric-netease-code = NetEase returned error code { $code }
+err-lyric-response-too-large = Lyric response exceeded the size limit
 err-playlist-write = Failed to write exported playlist file
 err-playlist-read = Failed to read playlist file
 err-playlist-parse = Failed to parse playlist JSON file

@@ -434,6 +434,7 @@ impl BlmApp {
             // Official CPUI i18n API: switches app Fluent text and framework Locale across
             // all windows.
             ui.set_language(code);
+            ui.set_title(t!("app-title"));
             self.refresh_tray_menu_force();
         }
         let want_scale = self.state.clamped_text_scale();

@@ -559,6 +559,7 @@ err-lyric-netease-request = 网易云请求失败：{ $err }
 err-lyric-netease-http = 网易云返回 HTTP { $status }
 err-lyric-netease-invalid = 网易云响应 JSON 无效：{ $err }
 err-lyric-netease-code = 网易云返回错误码 { $code }
+err-lyric-response-too-large = 歌词响应超过大小限制
 err-playlist-write = 写入导出文件失败
 err-playlist-read = 读取歌单文件失败
 err-playlist-parse = 解析歌单 JSON 格式失败
