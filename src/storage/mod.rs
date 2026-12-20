@@ -457,7 +457,11 @@ impl AppStorage {
                 restored.auth = true;
             }
         }
-        if let Ok(mut guard) = self.load_failed.lock() {
+        {
+            let mut guard = self
+                .load_failed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             *guard = failed;
         }
 
@@ -700,19 +704,23 @@ impl AppStorage {
             // the file (and its backups) untouched so moving the drive back still works.
             #[cfg(windows)]
             match read_file_bytes_retry(&auth_path) {
-                // Credentials written by another Windows user/machine cannot be decrypted here;
-                // keep the file (and its backups) untouched so moving the drive back still works.
                 Ok(existing)
                     if matches!(
                         decode_auth_payload(&existing),
                         Err(AuthDecodeError::DecryptFailed)
                     ) =>
                 {
+                    // Still drop quarantine copies so an explicit sign-out does not leave stale
+                    // cookie copies behind.
+                    self.remove_auth_quarantine_backups();
                     return Ok(());
                 }
                 // A read error other than "missing" leaves us unable to decide safely, so keep
                 // the file rather than risk deleting credentials we cannot see.
-                Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Ok(()),
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                    self.remove_auth_quarantine_backups();
+                    return Ok(());
+                }
                 _ => {}
             }
             // If the keyring is empty but a stale private fallback file cannot be removed, shadow
@@ -1564,7 +1572,9 @@ pub fn sanitize_download_filename(
                 prev_space = false;
             }
         }
-        out.trim().trim_matches('.').to_string()
+        out.trim()
+            .trim_matches(|c: char| c == '.' || c == ' ')
+            .to_string()
     };
 
     let t = clean_part(title);
@@ -1608,8 +1618,19 @@ pub fn sanitize_download_filename(
                 | "LPT9"
         )
     };
+    // Cap the id suffix too: a long fallback id must not push the final component past the
+    // 255-byte filesystem limit after the stem is truncated.
     let suffix = if has_name && !id.is_empty() {
-        format!(" [{id}]")
+        let max_id_bytes = 48usize;
+        let mut end = 0usize;
+        for (idx, ch) in id.char_indices() {
+            let next = idx + ch.len_utf8();
+            if next > max_id_bytes {
+                break;
+            }
+            end = next;
+        }
+        format!(" [{}]", &id[..end])
     } else {
         String::new()
     };

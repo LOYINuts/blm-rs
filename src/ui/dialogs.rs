@@ -492,6 +492,7 @@ impl BlmApp {
             TextPromptEvent::Submitted => match self.state.submit_public_fav_import() {
                 Ok(()) => {
                     self.import_fav_open = false;
+                    self.state.fav_import_input.clear();
                     self.import_fav_err.clear();
                     ui.close_dialog("import_bili_fav");
                 }
@@ -1062,7 +1063,7 @@ impl BlmApp {
                             .loading(lyric_searching)
                             .disabled(lyric_searching)
                             .clicked();
-                        if submitted || search_clicked {
+                        if (submitted || search_clicked) && !lyric_searching {
                             run_lyric_search = true;
                         }
                     });

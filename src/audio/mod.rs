@@ -1734,10 +1734,13 @@ fn audio_thread_loop(
                 };
                 let err_handle = decoder.stream_error_handle();
 
-                let new_sink = Player::connect_new(mixer_sink.mixer());
+                let (new_sink, queue_out) = Player::new();
                 new_sink.set_volume(volume);
                 new_sink.append(*decoder);
                 new_sink.play();
+                // Add to the mixer only after appending, so the queue's metadata reports the
+                // decoder's real channel count / sample rate instead of the empty-queue defaults.
+                mixer_sink.mixer().add(queue_out);
                 sink = Some(new_sink);
                 stream_err_handle = Some(err_handle);
                 active_playback = true;

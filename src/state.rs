@@ -1985,6 +1985,10 @@ impl AppState {
         let Some(mut next) = self.queue.get(next_idx).cloned() else {
             return;
         };
+        // A downloaded next track plays from disk, so there is nothing to prewarm over the network.
+        if self.local_download_for_track(&next).is_some() {
+            return;
+        }
         let quality = self.persisted.settings.audio_quality;
         if next.cid == 0
             && let Some((cid, _, _)) = self.stream_meta.cached_cid(&next.bvid, next.page)
@@ -3361,10 +3365,11 @@ impl AppState {
                                 }
                             }
                             Err(err) => {
-                                // Remember which page failed so Retry re-requests the same page
-                                // (e.g. a failed Prev Page must retry page 1, not the old page).
-                                self.search_page = page;
+                                // Only a failed first page replaces the visible results/error; a
+                                // failed later page keeps the last good page so Retry re-requests
+                                // the same page rather than a stale/wrong one.
                                 if page == 1 {
+                                    self.search_page = page;
                                     self.search_results.clear();
                                     self.search_error = Some(err.clone());
                                 }
@@ -3534,11 +3539,9 @@ impl AppState {
                             self.qr_session = None;
                         }
                         Ok((QrPollStatus::Success, new_cookies)) => {
-                            self.auth_epoch = self.auth_epoch.wrapping_add(1);
+                            self.invalidate_auth_inflight();
                             self.qr_request_id = self.qr_request_id.wrapping_add(1);
                             self.cookie_login_busy = false;
-                            self.fav_syncing = false;
-                            self.fav_syncing_playlist = None;
                             if !new_cookies.is_empty() {
                                 self.bili.replace_auth_cookies_sync(new_cookies);
                             }

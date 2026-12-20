@@ -588,12 +588,12 @@ const MAX_LYRIC_JSON_BYTES: u64 = 4 * 1024 * 1024;
 async fn read_body_capped(mut resp: reqwest::Response, max_bytes: u64) -> Result<Vec<u8>> {
     let declared = resp.content_length().unwrap_or(0);
     if declared > max_bytes {
-        bail!("lyric response too large");
+        bail!("{}", t!("err-lyric-response-too-large"));
     }
     let mut body = Vec::with_capacity(declared.min(max_bytes).min(64 * 1024) as usize);
     while let Some(chunk) = resp.chunk().await? {
         if body.len() as u64 + chunk.len() as u64 > max_bytes {
-            bail!("lyric response too large");
+            bail!("{}", t!("err-lyric-response-too-large"));
         }
         body.extend_from_slice(&chunk);
     }

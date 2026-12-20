@@ -221,7 +221,9 @@ impl CoverDb {
             }
             total = total.saturating_sub(deleted_bytes);
         }
-        let _ = conn.execute_batch("PRAGMA incremental_vacuum(64);");
+        // Reclaim all free pages so the file itself shrinks back under the cap, not just the
+        // logical row total.
+        let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
         total
     }
 
@@ -454,10 +456,10 @@ impl CoverCache {
         if self.thumb_tier.is_recently_failed(url) || self.thumb_tier.is_inflight(url) {
             return None;
         }
-        let pending_guard = try_acquire_pending(&self.pending_fetches)?;
         if !is_allowed_cover_url(url) {
             return None;
         }
+        let pending_guard = try_acquire_pending(&self.pending_fetches)?;
         if self.thumb_tier.claim_inflight(url) {
             let url_owned = url.to_string();
             let cache = self.clone();
@@ -495,12 +497,12 @@ impl CoverCache {
             return self.thumb_tier.peek(url);
         }
 
-        let Some(pending_guard) = try_acquire_pending(&self.pending_fetches) else {
-            return self.thumb_tier.peek(url);
-        };
         if !is_allowed_cover_url(url) {
             return None;
         }
+        let Some(pending_guard) = try_acquire_pending(&self.pending_fetches) else {
+            return self.thumb_tier.peek(url);
+        };
         if self.hd_tier.claim_inflight(url) {
             let url_owned = url.to_string();
             let bili = self.bili.clone();

@@ -168,7 +168,11 @@ async fn parse_bili_json(
 }
 
 fn host_is_allowed_bili_url(url: &reqwest::Url) -> bool {
-    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || matches!(url.port(), Some(port) if port != 443)
+    {
         return false;
     }
     let Some(host) = url.host_str() else {
@@ -289,9 +293,13 @@ impl BiliClient {
         let has_more = json
             .pointer("/data/numPages")
             .and_then(|v| v.as_u64())
-            .map_or(results.len() >= 24, |num_pages| {
-                u64::from(page.max(1)) < num_pages
-            });
+            .map(|num_pages| u64::from(page.max(1)) < num_pages)
+            .or_else(|| {
+                json.pointer("/data/numResults")
+                    .and_then(|v| v.as_u64())
+                    .map(|total| u64::from(page.max(1)) * 24 < total)
+            })
+            .unwrap_or(results.len() >= 24);
         let items = results
             .iter()
             .filter_map(parse_search_video_item)
@@ -514,20 +522,18 @@ impl BiliClient {
             }
         }
 
-        if pages.is_empty() {
+        if pages.is_empty() || pages.iter().all(|page| page.cid == 0) {
             let cid = data.get("cid").and_then(|v| v.as_u64()).unwrap_or(0);
             if cid == 0 {
                 bail!("{}", t!("err-bili-missing-data"));
             }
+            pages.clear();
             pages.push(VideoPage {
                 cid,
                 page: 1,
                 part: title.clone(),
                 duration_secs,
             });
-        }
-        if pages.iter().all(|page| page.cid == 0) {
-            bail!("{}", t!("err-bili-missing-data"));
         }
 
         Ok(VideoDetail {

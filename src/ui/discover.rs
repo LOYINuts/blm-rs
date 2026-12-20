@@ -46,7 +46,6 @@ impl BlmApp {
                             ui.heading(t!("discover-title"));
                             if let Some(ref p) = period_opt {
                                 if can_older_period
-                                    && !loading
                                     && ghost_icon_btn(
                                         ui,
                                         t!("discover-prev-period"),
@@ -74,7 +73,6 @@ impl BlmApp {
                                     open_period_picker = true;
                                 }
                                 if can_newer_period
-                                    && !loading
                                     && ghost_icon_btn(
                                         ui,
                                         t!("discover-next-period"),
@@ -233,7 +231,7 @@ impl BlmApp {
                     ui.focus(&search_resp);
                 }
 
-                if search_resp.submitted() && !loading {
+                if search_resp.submitted() {
                     submit_now = true;
                 }
                 if ui
