@@ -561,11 +561,9 @@ pub(super) fn render_search_item_list(
     let accent = theme.accent;
     let muted_fg = theme.muted_foreground;
     let hover = hover_bg(&theme);
-    let current_bvid = state
-        .current_track
-        .as_ref()
-        .map(|t| t.bvid.as_str())
-        .unwrap_or("");
+    let current = state.current_track.as_ref();
+    let current_bvid = current.map(|t| t.bvid.as_str()).unwrap_or("");
+    let current_cid = current.map(|t| t.cid).unwrap_or(0);
     let scale = state.ui_scale();
     let mut action = None;
 
@@ -576,7 +574,9 @@ pub(super) fn render_search_item_list(
         .row_key(|idx| (idx, &items[idx].bvid, items[idx].cid))
         .show(|ui, idx| {
             let item = &items[idx];
-            let is_current = !current_bvid.is_empty() && current_bvid == item.bvid;
+            let is_current = !current_bvid.is_empty()
+                && current_bvid == item.bvid
+                && (current_cid == 0 || item.cid == 0 || current_cid == item.cid);
             let is_fav = state.is_favorite(&item.bvid, 1, item.cid);
             let is_dl = state.is_downloading(&item.bvid, 1);
             let title_display = if clean { &item.title } else { &item.raw_title };

@@ -302,6 +302,10 @@ settings-shortcuts-title = Keyboard Shortcuts
 settings-shortcuts-customize-title = Customize
 settings-shortcuts-customize-hint = One action per line: action = key, key. Leave the keys empty to disable it.
 settings-shortcuts-reset = Reset to Defaults
+settings-shortcuts-err-syntax = Line { $line }: expected `action = key`
+settings-shortcuts-err-unknown-action = Line { $line }: unknown action "{ $name }"
+settings-shortcuts-err-unknown-key = Line { $line }: unknown key "{ $key }"
+settings-shortcuts-err-taken = Line { $line }: "{ $key }" is already bound to "{ $other }"
 settings-about-title = About blm-rs
 settings-about-desc = Unofficial Bilibili Music desktop client (GPL-3.0-only)
 settings-about-copyright = Copyright (C) 2026 blm-rs contributors
@@ -319,6 +323,7 @@ shortcut-focus-search = Focus Search
 shortcut-desktop-lyrics = Toggle Desktop Lyrics
 shortcut-mini-mode = Toggle Mini Mode
 shortcut-settings = Open Settings
+shortcut-cycle-repeat = Cycle Repeat Mode
 aria-progress = Playback Progress
 aria-volume = Volume
 aria-eq-band = Equalizer { $band }

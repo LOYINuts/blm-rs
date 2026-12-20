@@ -290,6 +290,10 @@ settings-shortcuts-title = 快捷键
 settings-shortcuts-customize-title = 自定义
 settings-shortcuts-customize-hint = 每行一个动作：动作 = 按键, 按键；按键留空即禁用。
 settings-shortcuts-reset = 恢复默认
+settings-shortcuts-err-syntax = 第 { $line } 行格式应为「动作 = 按键」
+settings-shortcuts-err-unknown-action = 第 { $line } 行：未知动作「{ $name }」
+settings-shortcuts-err-unknown-key = 第 { $line } 行：无法识别的按键「{ $key }」
+settings-shortcuts-err-taken = 第 { $line } 行：按键「{ $key }」已绑定到「{ $other }」
 settings-about-title = 关于 blm-rs
 settings-about-desc = 非官方 B 站音乐桌面客户端（GPL-3.0-only）
 settings-about-copyright = 版权所有 (C) 2026 blm-rs 贡献者
@@ -307,6 +311,7 @@ shortcut-focus-search = 搜索 / BV 直达
 shortcut-desktop-lyrics = 切换桌面歌词
 shortcut-mini-mode = 切换迷你模式
 shortcut-settings = 打开设置
+shortcut-cycle-repeat = 切换播放模式
 aria-progress = 播放进度
 aria-volume = 音量
 aria-eq-band = 均衡器 { $band } 频段

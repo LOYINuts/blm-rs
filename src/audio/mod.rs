@@ -2206,8 +2206,14 @@ pub async fn open_accelerated_stream(
                 }
             };
             meta_cache.put_stream(bvid.to_string(), cid, quality, fresh.clone());
-            let stream = start_streaming_audio(bili, &rt, &fresh.urls, &fresh.mime_type).await?;
-            Ok((stream, fresh.quality_label))
+            match start_streaming_audio(bili, &rt, &fresh.urls, &fresh.mime_type).await {
+                Ok(stream) => Ok((stream, fresh.quality_label)),
+                Err(err) => {
+                    // Don't leave a URL that just failed cached until its deadline.
+                    meta_cache.invalidate_stream(bvid, cid, quality);
+                    Err(err)
+                }
+            }
         }
     }
 }
@@ -2253,7 +2259,7 @@ async fn try_open_range_stream(
     if first_chunk.is_empty() {
         bail!("{}", t!("err-audio-first-chunk-empty"));
     }
-    let mut chunk0 = first_chunk.to_vec();
+    let mut chunk0 = first_chunk;
     let expected_chunk0 = total_len.min(RANGE_CHUNK_SIZE) as usize;
     if chunk0.len() < expected_chunk0 {
         let rest = fetch_range_bytes(
