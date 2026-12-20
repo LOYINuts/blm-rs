@@ -343,8 +343,13 @@ impl CoverTier {
                 if let Ok(mut f) = self.failed.lock()
                     && self.clear_epoch.load(Ordering::SeqCst) == clear_epoch
                 {
-                    if f.len() >= self.max_failed {
-                        f.clear();
+                    if f.len() >= self.max_failed
+                        && let Some(oldest) = f
+                            .iter()
+                            .min_by_key(|(_, seen)| **seen)
+                            .map(|(key, _)| key.clone())
+                    {
+                        f.remove(&oldest);
                     }
                     f.insert(url_owned, Instant::now());
                 }
@@ -484,7 +489,7 @@ impl CoverCache {
             return Some(bmp);
         }
         if self.hd_tier.is_inflight(url) {
-            return None;
+            return self.thumb_tier.peek(url);
         }
         if self.hd_tier.is_recently_failed(url) {
             return self.thumb_tier.peek(url);
@@ -651,11 +656,7 @@ fn hdslb_variant_url(url: &str, suffix: &str) -> String {
     let Some(host) = parsed.host_str() else {
         return url.to_string();
     };
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    let is_cdn = host == "hdslb.com"
-        || host.ends_with(".hdslb.com")
-        || host == "biliimg.com"
-        || host.ends_with(".biliimg.com");
+    let is_cdn = crate::models::is_allowed_cover_host(host);
     if !is_cdn || parsed.path().contains('@') {
         return url.to_string();
     }

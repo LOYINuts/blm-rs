@@ -29,6 +29,7 @@ pub(super) const SETTINGS_SHORTCUTS: &[ShortcutEntry] = &[
     (AppAction::PrevTrack, || t!("shortcut-prev-track")),
     (AppAction::NextTrack, || t!("shortcut-next-track")),
     (AppAction::ToggleMute, || t!("shortcut-toggle-mute")),
+    (AppAction::CycleRepeat, || t!("shortcut-cycle-repeat")),
     (AppAction::FocusSearch, || t!("shortcut-focus-search")),
     (AppAction::ToggleDesktopLyrics, || {
         t!("shortcut-desktop-lyrics")
@@ -65,8 +66,10 @@ pub(super) fn parse_keymap(text: &str) -> (Keymap, Vec<KeymapProblem>) {
 }
 
 /// Renders the default bindings in the same text format [`parse_keymap`] accepts.
-pub(super) fn default_keymap_text() -> String {
-    default_keymap().to_text::<AppAction>()
+pub(super) fn default_keymap_text() -> &'static str {
+    use std::sync::OnceLock;
+    static TEXT: OnceLock<String> = OnceLock::new();
+    TEXT.get_or_init(|| default_keymap().to_text::<AppAction>())
 }
 
 impl BlmApp {
@@ -145,7 +148,7 @@ mod tests {
     #[test]
     fn default_keymap_text_round_trips() {
         let text = default_keymap_text();
-        let (parsed, problems) = parse_keymap(&text);
+        let (parsed, problems) = parse_keymap(text);
         assert!(problems.is_empty(), "unexpected problems: {problems:?}");
         for action in AppAction::all() {
             assert_eq!(

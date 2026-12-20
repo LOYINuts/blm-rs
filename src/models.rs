@@ -132,7 +132,7 @@ impl VideoDetail {
                     } else {
                         self.duration_secs
                     },
-                    part_title: if multi {
+                    part_title: if multi && !p.part.trim().is_empty() {
                         Some(p.part.trim().to_string())
                     } else {
                         None
@@ -509,6 +509,13 @@ pub fn is_allowed_cover_url(url: &str) -> bool {
     let Some(host) = parsed.host_str() else {
         return false;
     };
+    is_allowed_cover_host(host)
+}
+
+/// Whether `host` is on the cover-image CDN allowlist (`hdslb.com` / `biliimg.com` and any
+/// subdomain), tolerating a trailing root dot and case differences.
+#[must_use]
+pub fn is_allowed_cover_host(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     host == "hdslb.com"
         || host.ends_with(".hdslb.com")

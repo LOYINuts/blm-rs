@@ -623,6 +623,8 @@ impl BlmApp {
                                         .button(t!("playlists-bili-import-btn"))
                                         .primary()
                                         .icon(IconName::Download)
+                                        .loading(importing)
+                                        .disabled(importing)
                                         .clicked()
                                     {
                                         open_import_fav = true;

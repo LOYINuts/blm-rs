@@ -2440,7 +2440,10 @@ impl AppState {
                 self.current_lyric_offset_cached = 0.0;
             } else {
                 if self.lyric_offsets.len() >= 256 && !self.lyric_offsets.contains_key(&key) {
-                    self.lyric_offsets.clear();
+                    // Evict a single entry instead of wiping every per-track offset the user tuned.
+                    if let Some(evict) = self.lyric_offsets.keys().next().cloned() {
+                        self.lyric_offsets.remove(&evict);
+                    }
                 }
                 self.lyric_offsets.insert(key, next);
                 self.current_lyric_offset_cached = next;
@@ -3007,8 +3010,10 @@ impl AppState {
         self.own_fav_folders_request_id = self.own_fav_folders_request_id.wrapping_add(1);
         self.public_fav_folders_request_id = self.public_fav_folders_request_id.wrapping_add(1);
         self.fav_tracks_request_id = self.fav_tracks_request_id.wrapping_add(1);
+        self.fav_import_request_id = self.fav_import_request_id.wrapping_add(1);
         self.fav_syncing = false;
         self.fav_syncing_playlist = None;
+        self.fav_importing = false;
         self.bili_fav_folders_loading = false;
         self.bili_fav_tracks_loading = false;
         self.nav_check_pending = false;

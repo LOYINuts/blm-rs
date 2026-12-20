@@ -249,12 +249,15 @@ impl BlmApp {
                             .muted();
 
                         let default_text = default_keymap_text();
-                        let stored = &self.state.persisted.settings.keymap_overrides;
-                        let mut text = if stored.trim().is_empty() {
-                            default_text.clone()
-                        } else {
-                            stored.clone()
-                        };
+                        if self.keymap_edit.is_none() {
+                            let stored = &self.state.persisted.settings.keymap_overrides;
+                            self.keymap_edit = Some(if stored.trim().is_empty() {
+                                default_text.to_string()
+                            } else {
+                                stored.clone()
+                            });
+                        }
+                        let mut text = self.keymap_edit.clone().unwrap_or_default();
                         let changed = ui
                             .textarea(&mut text)
                             .multiline(9)
@@ -271,12 +274,14 @@ impl BlmApp {
                             self.state.persisted.settings.keymap_overrides = saved;
                             self.state.save_persisted();
                             ui.set_keymap(parse_keymap(&text).0);
+                            self.keymap_edit = Some(text.clone());
                         }
                         let (_, problems) = parse_keymap(&text);
                         for problem in &problems {
+                            let message = keymap_problem_text(problem);
                             ui.row().items_center().gap(6).children(|ui| {
                                 ui.icon(IconName::Warning).size(12).text_color(accent);
-                                ui.text(problem.to_string()).text_sm().muted();
+                                ui.text(message.as_str()).text_sm().muted();
                             });
                         }
                         if ui
@@ -289,6 +294,7 @@ impl BlmApp {
                             self.state.persisted.settings.keymap_overrides.clear();
                             self.state.save_persisted();
                             ui.set_keymap(build_keymap(""));
+                            self.keymap_edit = Some(default_text.to_string());
                         }
                     });
 
@@ -652,5 +658,35 @@ impl BlmApp {
                 }
             });
         });
+    }
+}
+
+/// Renders a [`cpui::KeymapProblem`] in the UI language instead of CPUI's raw English text.
+fn keymap_problem_text(problem: &cpui::KeymapProblem) -> String {
+    use cpui::KeymapProblem;
+    match problem {
+        KeymapProblem::Syntax { line } => {
+            t!("settings-shortcuts-err-syntax", line = *line).to_string()
+        }
+        KeymapProblem::UnknownAction { line, name } => t!(
+            "settings-shortcuts-err-unknown-action",
+            line = *line,
+            name = name.as_str()
+        )
+        .to_string(),
+        KeymapProblem::UnknownKey { line, key } => t!(
+            "settings-shortcuts-err-unknown-key",
+            line = *line,
+            key = key.as_str()
+        )
+        .to_string(),
+        KeymapProblem::Taken { line, key, other } => t!(
+            "settings-shortcuts-err-taken",
+            line = *line,
+            key = key.as_str(),
+            other = *other
+        )
+        .to_string(),
+        _ => problem.to_string(),
     }
 }

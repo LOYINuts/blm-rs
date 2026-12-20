@@ -699,13 +699,21 @@ impl AppStorage {
             // Credentials written by another Windows user/machine cannot be decrypted here; keep
             // the file (and its backups) untouched so moving the drive back still works.
             #[cfg(windows)]
-            if let Ok(existing) = read_file_bytes_retry(&auth_path)
-                && matches!(
-                    decode_auth_payload(&existing),
-                    Err(AuthDecodeError::DecryptFailed)
-                )
-            {
-                return Ok(());
+            match read_file_bytes_retry(&auth_path) {
+                // Credentials written by another Windows user/machine cannot be decrypted here;
+                // keep the file (and its backups) untouched so moving the drive back still works.
+                Ok(existing)
+                    if matches!(
+                        decode_auth_payload(&existing),
+                        Err(AuthDecodeError::DecryptFailed)
+                    ) =>
+                {
+                    return Ok(());
+                }
+                // A read error other than "missing" leaves us unable to decide safely, so keep
+                // the file rather than risk deleting credentials we cannot see.
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Ok(()),
+                _ => {}
             }
             // If the keyring is empty but a stale private fallback file cannot be removed, shadow
             // it with an empty payload so the next launch does not resurrect the signed-out
@@ -776,19 +784,28 @@ impl AppStorage {
         // If the current `auth.json` cannot be decrypted on this machine/user (e.g. copied from
         // another Windows account), keep a copy before a new login overwrites it.
         #[cfg(windows)]
-        self.preserve_undecryptable_auth();
+        self.preserve_undecryptable_auth()?;
         let payload = encode_auth_payload(cookies)?;
         write_bytes_atomic_inner(&self.auth_path(), &payload, true)
     }
 
     #[cfg(windows)]
-    fn preserve_undecryptable_auth(&self) {
+    fn preserve_undecryptable_auth(&self) -> Result<()> {
         if self.auth_preserve_checked.load(Ordering::Relaxed) {
-            return;
+            return Ok(());
         }
         let auth_path = self.auth_path();
-        let Ok(existing) = read_file_bytes_retry(&auth_path) else {
-            return;
+        let existing = match read_file_bytes_retry(&auth_path) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                self.auth_preserve_checked.store(true, Ordering::Relaxed);
+                return Ok(());
+            }
+            // Cannot read for an unknown reason: abort the overwrite instead of destroying a file
+            // we may be unable to back up.
+            Err(err) => {
+                return Err(err).context("Failed to read existing auth file before overwrite");
+            }
         };
         let needs_backup = matches!(
             decode_auth_payload(&existing),
@@ -796,7 +813,7 @@ impl AppStorage {
         );
         if !needs_backup {
             self.auth_preserve_checked.store(true, Ordering::Relaxed);
-            return;
+            return Ok(());
         }
         let stamp = now_unix_secs();
         let mut backup = self
@@ -809,9 +826,12 @@ impl AppStorage {
                 .join(format!("auth.json.undecryptable-{stamp}-{suffix}"));
             suffix += 1;
         }
-        if copy_file_with_mode(&auth_path, &backup, true).is_ok() {
-            self.auth_preserve_checked.store(true, Ordering::Relaxed);
-        }
+        // Only mark the guard satisfied once the backup actually exists; otherwise the overwrite
+        // below would discard the only copy of those credentials.
+        copy_file_with_mode(&auth_path, &backup, true)
+            .context("Failed to back up undecryptable auth file before overwrite")?;
+        self.auth_preserve_checked.store(true, Ordering::Relaxed);
+        Ok(())
     }
 
     fn remove_undecryptable_auth_backups(&self) {
