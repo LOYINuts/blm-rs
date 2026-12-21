@@ -117,6 +117,8 @@ search-title-results = 搜索结果：「{ $query }」
 search-subtitle-results = 第 { $page } 页 · 共 { $count } 条结果
 search-play-page = 播放本页全部
 search-quick-explore = 快捷探索：
+search-history-title = 最近搜索：
+search-history-clear = 清除
 search-loading = 正在 B 站搜索「{ $query }」...
 search-empty-title = 搜索 B 站音乐
 search-empty = 在顶部输入关键词或 BV 号后回车即可开始听歌。
@@ -301,6 +303,13 @@ settings-about-license = 依据 GNU 通用公共许可证第 3 版（仅限 v3�
 settings-about-disclaimer = 本软件为第三方非官方客户端，与哔哩哔哩官方无关联或授权关系；相关名称与标识归其权利人所有。
 settings-about-source-btn = 源代码
 settings-about-license-btn = 查看许可证
+settings-about-version = 版本 { $version }
+settings-about-check-update = 检查更新
+settings-update-checking = 正在检查...
+settings-update-latest = 已是最新版本。
+settings-update-available = 发现新版本 { $version }
+settings-update-failed = 检查失败：{ $err }
+settings-update-open = 前往下载
 
 ## 快捷键说明与无障碍标签
 shortcut-play-pause = 播放 / 暂停

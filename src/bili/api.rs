@@ -307,6 +307,46 @@ impl BiliClient {
         Ok((items, has_more))
     }
 
+    /// Fetches Bilibili's current trending search keywords for the search box.
+    ///
+    /// Tries the signed `search/square` endpoint first, then the legacy unsigned `hotword`
+    /// endpoint; an empty vector means "no keywords available" so the UI keeps its fallback.
+    pub async fn fetch_hot_search_words(&self, limit: usize) -> Result<Vec<String>> {
+        let limit_count = limit.clamp(1, 20);
+        let limit = limit_count.to_string();
+        if let Ok(json) = self
+            .fetch_wbi_json_raw(
+                "https://api.bilibili.com/x/web-interface/search/square",
+                vec![
+                    ("limit".to_string(), limit.clone()),
+                    ("platform".to_string(), "pc".to_string()),
+                ],
+            )
+            .await
+        {
+            let mut words = parse_hot_search_words(&json);
+            if !words.is_empty() {
+                words.truncate(limit_count);
+                return Ok(words);
+            }
+        }
+
+        let resp = self
+            .fetch_with_cookies(
+                "https://s.search.bilibili.com/main/hotword",
+                &[("limit".to_string(), limit)],
+            )
+            .await?;
+        if !resp.status().is_success() {
+            let status = resp.status().to_string();
+            bail!("{}", t!("err-bili-http", status = status.as_str()));
+        }
+        let json: serde_json::Value = resp.json().await.map_err(bili_response_err)?;
+        let mut words = parse_hot_search_words(&json);
+        words.truncate(limit_count);
+        Ok(words)
+    }
+
     pub async fn fetch_music_ranking(&self) -> Result<Vec<SearchItem>> {
         // Music zone rid=3 (音乐区排行榜)
         let json = match self
@@ -997,6 +1037,37 @@ fn parse_search_video_item(entry: &serde_json::Value) -> Option<SearchItem> {
     }))
 }
 
+fn parse_hot_search_words(json: &serde_json::Value) -> Vec<String> {
+    // `search/square` nests the list under `/data/trending/list`; the legacy hotword endpoint uses
+    // a top-level `list` (or `/data/list`). Accept whichever shape is present.
+    let candidates = [
+        json.pointer("/data/trending/list"),
+        json.get("list"),
+        json.pointer("/data/list"),
+    ];
+    let mut words: Vec<String> = Vec::new();
+    for list in candidates.into_iter().flatten() {
+        let Some(arr) = list.as_array() else { continue };
+        for item in arr {
+            let word = item
+                .get("keyword")
+                .and_then(|v| v.as_str())
+                .or_else(|| item.get("show_name").and_then(|v| v.as_str()))
+                .map(str::trim)
+                .filter(|w| !w.is_empty());
+            if let Some(w) = word
+                && !words.iter().any(|existing| existing == w)
+            {
+                words.push(w.to_string());
+            }
+        }
+        if !words.is_empty() {
+            break;
+        }
+    }
+    words
+}
+
 fn parse_ranking_item(entry: &serde_json::Value) -> Option<SearchItem> {
     let bvid = json_nonempty_str(entry.get("bvid"))?.to_string();
     Some(make_search_item(SearchItemSpec {
@@ -1232,6 +1303,34 @@ fn parse_fav_media_item(m: &serde_json::Value) -> Option<Track> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_parse_hot_search_words() {
+        let square: serde_json::Value = serde_json::json!({
+            "code": 0,
+            "data": { "trending": { "list": [
+                { "keyword": "周杰伦" },
+                { "show_name": "洛天依" },
+                { "keyword": "周杰伦" },
+                { "keyword": "  " }
+            ] } }
+        });
+        assert_eq!(
+            parse_hot_search_words(&square),
+            vec!["周杰伦".to_string(), "洛天依".to_string()]
+        );
+
+        let legacy: serde_json::Value = serde_json::json!({
+            "code": 0,
+            "list": [{ "keyword": "YOASOBI" }, { "keyword": "LiSA" }]
+        });
+        assert_eq!(
+            parse_hot_search_words(&legacy),
+            vec!["YOASOBI".to_string(), "LiSA".to_string()]
+        );
+
+        assert!(parse_hot_search_words(&serde_json::json!({ "code": -1 })).is_empty());
+    }
 
     #[test]
     fn test_parse_fav_import_input() {

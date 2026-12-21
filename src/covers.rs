@@ -32,10 +32,23 @@ const COVER_WAKE_BATCH_MS: u64 = 24;
 /// oldest-created rows are evicted first.
 const COVER_DB_MAX_BYTES: u64 = 64 * 1024 * 1024;
 const COVER_DB_PRUNE_TARGET_BYTES: u64 = 56 * 1024 * 1024;
+/// How long a failed cover download is remembered in SQLite so it is not re-requested after a
+/// restart (RAM `failed` map only survives one session).
+const COVER_MISS_TTL_SECS: i64 = 7 * 24 * 60 * 60;
 
 struct CachedCover {
     bitmap: Bitmap,
     last_used: u64,
+}
+
+/// Outcome of an SQLite L2 lookup before any network request.
+enum CoverDbLookup {
+    /// A cached, decodable thumbnail.
+    Hit(Bitmap),
+    /// A recent download failure is recorded (negative cache) — skip the network.
+    Miss,
+    /// Nothing known; fall through to the network.
+    Empty,
 }
 
 struct CoverCacheInner {
@@ -113,7 +126,12 @@ impl CoverDb {
                  size_bytes INTEGER NOT NULL,
                  created_at INTEGER NOT NULL
              );
-             CREATE INDEX IF NOT EXISTS idx_covers_created_at ON covers(created_at);",
+             CREATE INDEX IF NOT EXISTS idx_covers_created_at ON covers(created_at);
+             CREATE TABLE IF NOT EXISTS cover_misses (
+                 url        TEXT PRIMARY KEY NOT NULL,
+                 created_at INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_cover_misses_created_at ON cover_misses(created_at);",
         )?;
         Ok(conn)
     }
@@ -127,6 +145,45 @@ impl CoverDb {
             .optional()
             .ok()
             .flatten()
+    }
+
+    /// Whether `url` has a recorded recent download failure (negative cache).
+    fn is_miss(&self, url: &str, ttl_secs: i64) -> bool {
+        let Ok(conn) = self.conn.lock() else {
+            return false;
+        };
+        let cutoff = now_unix_secs() as i64 - ttl_secs.max(0);
+        conn.prepare_cached("SELECT 1 FROM cover_misses WHERE url = ?1 AND created_at >= ?2")
+            .ok()
+            .and_then(|mut s| {
+                s.query_row(params![url, cutoff], |_| Ok(()))
+                    .optional()
+                    .ok()
+            })
+            .flatten()
+            .is_some()
+    }
+
+    /// Persists a negative cache entry for `url`, pruning expired entries opportunistically.
+    ///
+    /// `gate` mirrors [`Self::put_gated`] so a failure that completes after a cache clear cannot
+    /// reinsert a stale miss entry.
+    fn record_miss(&self, url: &str, gate: Option<(u64, &AtomicU64)>) {
+        let Ok(conn) = self.conn.lock() else {
+            return;
+        };
+        if let Some((expected, epoch)) = gate
+            && epoch.load(Ordering::SeqCst) != expected
+        {
+            return;
+        }
+        let now = now_unix_secs() as i64;
+        let _ = conn
+            .prepare_cached("DELETE FROM cover_misses WHERE created_at < ?1")
+            .and_then(|mut s| s.execute(params![now - COVER_MISS_TTL_SECS]));
+        let _ = conn
+            .prepare_cached("INSERT OR REPLACE INTO cover_misses (url, created_at) VALUES (?1, ?2)")
+            .and_then(|mut s| s.execute(params![url, now]));
     }
 
     #[cfg(test)]
@@ -166,6 +223,10 @@ impl CoverDb {
         if inserted.is_err() {
             return;
         }
+        // A successful download clears any negative-cache entry for this URL.
+        let _ = conn
+            .prepare_cached("DELETE FROM cover_misses WHERE url = ?1")
+            .and_then(|mut s| s.execute(params![url]));
 
         let prev_total = self.total_bytes.load(Ordering::Relaxed);
         let mut next_total = prev_total
@@ -231,6 +292,7 @@ impl CoverDb {
         if let Ok(conn) = self.conn.lock()
             && conn.execute("DELETE FROM covers", []).is_ok()
         {
+            let _ = conn.execute("DELETE FROM cover_misses", []);
             let _ = conn.execute_batch("VACUUM;");
             self.total_bytes.store(0, Ordering::Relaxed);
         }
@@ -739,6 +801,26 @@ async fn fetch_cover_bytes(bili: &BiliClient, url: &str, max_bytes: u64) -> Resu
     Ok(body)
 }
 
+/// Whether a cover fetch error is permanent enough to negative-cache across restarts.
+///
+/// Transient failures (timeouts, DNS, connection reset, HTTP 408/429/5xx) must stay in the short
+/// RAM-only retry window; caching them for days would hide covers long after the network recovers.
+fn is_definitive_cover_failure(err: &anyhow::Error) -> bool {
+    let msg = err.to_string();
+    if msg.contains("cover too large") {
+        return true;
+    }
+    if let Some(rest) = msg.split("cover HTTP ").nth(1)
+        && let Some(code) = rest
+            .split_whitespace()
+            .next()
+            .and_then(|c| c.parse::<u16>().ok())
+    {
+        return (400..500).contains(&code) && code != 408 && code != 429;
+    }
+    false
+}
+
 async fn fetch_hd_bitmap(
     bili: &BiliClient,
     url: &str,
@@ -761,34 +843,72 @@ async fn fetch_or_load_bitmap(cache: &CoverCache, epoch: u64, url: &str) -> Resu
     // an unbounded number of blocking tasks. The startup task normally opens the DB first; if a
     // request arrives before that finishes, `get_or_init` waits for (or performs) the single
     // initialization here so the first screen cannot miss an already-cached batch.
-    let cached_bmp = {
+    let cached = {
         let _decode_permit = cache.decode_semaphore.acquire().await.ok();
         let _db_permit = cache.db_semaphore.acquire().await.ok();
         let db_check = Arc::clone(&cache.db);
         let bytes_check = Arc::clone(&cache.db_bytes);
         let path_check = cache.db_path.clone();
         let key_check = url.to_string();
-        tokio::task::spawn_blocking(move || -> Option<Bitmap> {
-            let db = db_check
+        tokio::task::spawn_blocking(move || -> CoverDbLookup {
+            let Some(db) = db_check
                 .get_or_init(|| CoverDb::open(&path_check, bytes_check))
-                .as_ref()?;
-            let raw = db.get(&key_check)?;
-            decode_thumbnail(&raw).ok()
+                .as_ref()
+            else {
+                return CoverDbLookup::Empty;
+            };
+            if let Some(raw) = db.get(&key_check)
+                && let Ok(bmp) = decode_thumbnail(&raw)
+            {
+                return CoverDbLookup::Hit(bmp);
+            }
+            if db.is_miss(&key_check, COVER_MISS_TTL_SECS) {
+                CoverDbLookup::Miss
+            } else {
+                CoverDbLookup::Empty
+            }
         })
         .await
-        .ok()
-        .flatten()
+        .unwrap_or(CoverDbLookup::Empty)
     };
 
-    if let Some(bmp) = cached_bmp {
-        return Ok(bmp);
+    match cached {
+        CoverDbLookup::Hit(bmp) => return Ok(bmp),
+        // A recent failure is cached on disk: skip the network entirely across restarts too.
+        CoverDbLookup::Miss => bail!("cover cached miss"),
+        CoverDbLookup::Empty => {}
     }
 
     // 2. Network fetch from Bilibili CDN (compact 200x200 WebP), bounded by semaphore
     let permit = cache.semaphore.acquire().await.ok();
     let fetch_url = hdslb_variant_url(url, "@200w_200h_1c.webp");
-    let bytes = fetch_cover_bytes(&cache.bili, &fetch_url, MAX_THUMB_BYTES).await?;
+    let fetch_result = fetch_cover_bytes(&cache.bili, &fetch_url, MAX_THUMB_BYTES).await;
     drop(permit);
+    let bytes = match fetch_result {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            // Only remember *definitive* failures (e.g. HTTP 4xx, oversized) so a transient outage
+            // or CDN 5xx does not suppress this cover for days after the network recovers.
+            if is_definitive_cover_failure(&err) {
+                let _db_permit = cache.db_semaphore.acquire().await.ok();
+                let db_miss = Arc::clone(&cache.db);
+                let bytes_miss = Arc::clone(&cache.db_bytes);
+                let path_miss = cache.db_path.clone();
+                let key_miss = url.to_string();
+                let epoch_gate = Arc::clone(&cache.clear_epoch);
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Some(db) = db_miss
+                        .get_or_init(|| CoverDb::open(&path_miss, bytes_miss))
+                        .as_ref()
+                    {
+                        db.record_miss(&key_miss, Some((epoch, &epoch_gate)));
+                    }
+                })
+                .await;
+            }
+            return Err(err);
+        }
+    };
 
     // 3. Decode into an L1 Bitmap and persist the compressed bytes to SQLite L2.
     let _decode_permit = cache.decode_semaphore.acquire().await.ok();
@@ -852,6 +972,51 @@ mod tests {
         assert!(map.contains_key("k1"));
         assert!(map.contains_key("k7"));
         assert!(!evict_oldest_one(&mut HashMap::new()));
+    }
+
+    #[test]
+    fn test_is_definitive_cover_failure() {
+        use anyhow::anyhow;
+        assert!(is_definitive_cover_failure(&anyhow!(
+            "cover HTTP 404 Not Found"
+        )));
+        assert!(is_definitive_cover_failure(&anyhow!("cover HTTP 410 Gone")));
+        assert!(is_definitive_cover_failure(&anyhow!("cover too large")));
+        assert!(!is_definitive_cover_failure(&anyhow!(
+            "cover HTTP 503 Service Unavailable"
+        )));
+        assert!(!is_definitive_cover_failure(&anyhow!(
+            "cover HTTP 429 Too Many Requests"
+        )));
+        assert!(!is_definitive_cover_failure(&anyhow!(
+            "error sending request for url"
+        )));
+    }
+
+    #[test]
+    fn test_cover_db_negative_cache() {
+        let dir = std::env::temp_dir().join(format!(
+            "blm_cover_miss_test_{}_{}",
+            now_unix_secs(),
+            std::process::id()
+        ));
+        let db_path = dir.join("covers.db");
+        let counter = Arc::new(AtomicU64::new(0));
+        {
+            let db = CoverDb::open_with_limits(&db_path, Arc::clone(&counter), 5000, 3000)
+                .expect("open cover db");
+            assert!(!db.is_miss("https://img/bad.webp", COVER_MISS_TTL_SECS));
+            db.record_miss("https://img/bad.webp", None);
+            assert!(db.is_miss("https://img/bad.webp", COVER_MISS_TTL_SECS));
+            // A successful download clears the negative entry.
+            db.put("https://img/bad.webp", &[9u8; 100]);
+            assert!(!db.is_miss("https://img/bad.webp", COVER_MISS_TTL_SECS));
+            // Clearing the cache also drops negative entries.
+            db.record_miss("https://img/bad2.webp", None);
+            db.clear();
+            assert!(!db.is_miss("https://img/bad2.webp", COVER_MISS_TTL_SECS));
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

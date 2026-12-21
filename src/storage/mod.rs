@@ -266,7 +266,11 @@ impl AppStorage {
     /// marker file) is already present next to the executable (as shipped in Portable ZIP /
     /// tarball releases).
     pub fn new() -> Result<Self> {
-        Ok(Self::for_dir(resolve_default_data_dir()?))
+        let data_dir = resolve_default_data_dir()?;
+        // Remove any `*.tmp` files left behind by a crash mid-write (the process is single-instance
+        // by the time storage opens, so these are never another live instance's in-flight temp).
+        clean_stale_temp_files(&data_dir);
+        Ok(Self::for_dir(data_dir))
     }
 
     pub(crate) fn for_dir(data_dir: PathBuf) -> Self {
@@ -1407,8 +1411,61 @@ fn write_json_atomic_inner<T: Serialize + ?Sized>(
     value: &T,
     private: bool,
 ) -> Result<()> {
-    let json = serde_json::to_string(value).context("Failed to serialize JSON")?;
-    write_bytes_atomic_inner(path, json.as_bytes(), private)
+    // Stream the JSON straight into the temp file instead of building a full in-memory String
+    // first; large libraries/history then cost roughly half the transient memory.
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("data.json");
+    let tmp = path.with_file_name(format!("{name}.{}.{seq}.tmp", std::process::id()));
+    let write_result = (|| -> Result<()> {
+        use std::io::Write as _;
+        let file = open_temp_file(&tmp, private).context("Failed to write temp file")?;
+        let mut writer = std::io::BufWriter::new(file);
+        serde_json::to_writer(&mut writer, value).context("Failed to serialize JSON")?;
+        writer.flush().context("Failed to flush temp file")?;
+        writer
+            .get_ref()
+            .sync_all()
+            .context("Failed to sync temp file")?;
+        Ok(())
+    })();
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    commit_temp_file(&tmp, path).context("Failed to commit file")?;
+    #[cfg(unix)]
+    if let Some(parent) = path.parent()
+        && let Ok(dir) = fs::File::open(parent)
+    {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
+fn open_temp_file(path: &Path, private: bool) -> std::io::Result<fs::File> {
+    #[cfg(not(unix))]
+    let _ = private;
+    #[cfg(unix)]
+    let opts = {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        if private {
+            opts.mode(0o600);
+        }
+        opts
+    };
+    #[cfg(not(unix))]
+    let opts = {
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        opts
+    };
+    opts.open(path)
 }
 
 fn write_bytes_atomic_inner(path: &Path, bytes: &[u8], private: bool) -> Result<()> {
@@ -1437,28 +1494,55 @@ fn write_bytes_atomic_inner(path: &Path, bytes: &[u8], private: bool) -> Result<
 
 fn write_temp_synced(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
     use std::io::Write;
-    #[cfg(not(unix))]
-    let _ = private;
-    #[cfg(unix)]
-    let opts = {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut opts = fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        if private {
-            opts.mode(0o600);
-        }
-        opts
-    };
-    #[cfg(not(unix))]
-    let opts = {
-        let mut opts = fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        opts
-    };
-    let mut file = opts.open(path)?;
+    let mut file = open_temp_file(path, private)?;
     // `write_all` keeps the file open; close it before rename and force durability.
     file.write_all(bytes)?;
     file.sync_all()
+}
+
+/// Deletes leftover `<name>.<pid>.<seq>.tmp` atomic-write scratch files from a previous crashed
+/// run. Matching the exact scratch pattern and requiring a minimum age keeps this from touching
+/// unrelated user files or a rare second instance's in-flight temp file.
+fn clean_stale_temp_files(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Some(stem) = name.strip_suffix(".tmp") else {
+            continue;
+        };
+        // Our temp names end with two numeric dot-segments: `.<pid>.<seq>`.
+        let mut parts = stem.rsplitn(3, '.');
+        let seq_ok = parts
+            .next()
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
+        let pid_ok = parts
+            .next()
+            .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+        if !(seq_ok && pid_ok) {
+            continue;
+        }
+        // Never delete a temp file that may still be mid-write (e.g. another instance that failed
+        // to acquire the single-instance lock).
+        let is_fresh = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age < std::time::Duration::from_secs(300));
+        if is_fresh {
+            continue;
+        }
+        let _ = fs::remove_file(&path);
+    }
 }
 
 fn resolve_default_data_dir() -> Result<PathBuf> {
@@ -1682,6 +1766,33 @@ pub fn sanitize_download_filename(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_clean_stale_temp_files_removes_only_tmp() {
+        let dir = std::env::temp_dir().join(format!(
+            "blm_tmp_clean_{}_{}",
+            now_unix_secs(),
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let tmp = dir.join("settings.json.1234.0.tmp");
+        fs::write(&tmp, b"partial").unwrap();
+        // Backdate it so the "still being written" age guard lets it be cleaned.
+        let f = fs::OpenOptions::new().write(true).open(&tmp).unwrap();
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+            .unwrap();
+        let fresh_tmp = dir.join("library.json.9999.1.tmp");
+        fs::write(&fresh_tmp, b"in-flight").unwrap();
+        let keep = dir.join("settings.json");
+        fs::write(&keep, b"{}").unwrap();
+
+        clean_stale_temp_files(&dir);
+
+        assert!(!tmp.exists(), "stale .tmp should be removed");
+        assert!(fresh_tmp.exists(), "fresh .tmp must be left alone");
+        assert!(keep.exists(), "real data must be kept");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn auth_persisted(storage: &AppStorage) -> bool {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
