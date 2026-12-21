@@ -201,14 +201,19 @@ impl BlmApp {
     }
 
     pub(super) fn render_search_page(&mut self, ui: &mut Ui<'_>) {
+        self.state.ensure_hot_words();
         let loading = self.state.search_loading;
         let page = self.state.search_page;
         let results_len = self.state.search_results.len();
         let clean = self.state.persisted.settings.clean_titles;
         let lang_zh = self.applied_lang_code.starts_with("zh");
+        let hot_words: Vec<String> = self.state.hot_words.clone();
+        let history: Vec<String> = self.state.persisted.settings.search_history.clone();
 
         let mut submit_now = false;
         let mut quick_tag: Option<String> = None;
+        let mut history_pick: Option<String> = None;
+        let mut clear_history = false;
         let mut play_page = false;
         let mut goto_page: Option<u32> = None;
         let mut retry_search = false;
@@ -288,43 +293,72 @@ impl BlmApp {
                     }
                 });
 
+            if self.state.search_input.trim().is_empty() && !history.is_empty() {
+                ui.flow().w_fill().gap(8).items_center().children(|ui| {
+                    ui.text(t!("search-history-title")).text_sm().muted();
+                    for (idx, term) in history.iter().take(8).enumerate() {
+                        ui.key(idx, |ui| {
+                            if ui.button(term.as_str()).ghost().small().clicked() {
+                                history_pick = Some(term.clone());
+                            }
+                        });
+                    }
+                    if ui
+                        .button(t!("search-history-clear"))
+                        .ghost()
+                        .small()
+                        .clicked()
+                    {
+                        clear_history = true;
+                    }
+                });
+            }
+
             ui.flow().w_fill().gap(8).children(|ui| {
                 ui.text(t!("search-quick-explore")).text_sm().muted();
-                let quick_queries: [&str; 7] = if lang_zh {
-                    [
-                        "周杰伦 Live",
-                        "动漫 OST",
-                        "VOCALOID 洛天依",
-                        "翻唱 纯享",
-                        "纯音乐 轻音乐",
-                        "YOASOBI",
-                        "Lo-Fi Chill",
+                if hot_words.is_empty() {
+                    let quick_queries: [&str; 7] = if lang_zh {
+                        [
+                            "周杰伦 Live",
+                            "动漫 OST",
+                            "VOCALOID 洛天依",
+                            "翻唱 纯享",
+                            "纯音乐 轻音乐",
+                            "YOASOBI",
+                            "Lo-Fi Chill",
+                        ]
+                    } else {
+                        [
+                            "Jay Chou Live",
+                            "Anime OST",
+                            "VOCALOID",
+                            "Acoustic Cover",
+                            "Instrumental",
+                            "YOASOBI",
+                            "Lo-Fi Chill",
+                        ]
+                    };
+                    for (tag_msg, query) in [
+                        t!("search-quick-tag-0"),
+                        t!("search-quick-tag-1"),
+                        t!("search-quick-tag-2"),
+                        t!("search-quick-tag-3"),
+                        t!("search-quick-tag-4"),
+                        t!("search-quick-tag-5"),
+                        t!("search-quick-tag-6"),
                     ]
+                    .into_iter()
+                    .zip(quick_queries)
+                    {
+                        if ui.button(&tag_msg).outline().small().clicked() {
+                            quick_tag = Some(query.to_string());
+                        }
+                    }
                 } else {
-                    [
-                        "Jay Chou Live",
-                        "Anime OST",
-                        "VOCALOID",
-                        "Acoustic Cover",
-                        "Instrumental",
-                        "YOASOBI",
-                        "Lo-Fi Chill",
-                    ]
-                };
-                for (tag_msg, query) in [
-                    t!("search-quick-tag-0"),
-                    t!("search-quick-tag-1"),
-                    t!("search-quick-tag-2"),
-                    t!("search-quick-tag-3"),
-                    t!("search-quick-tag-4"),
-                    t!("search-quick-tag-5"),
-                    t!("search-quick-tag-6"),
-                ]
-                .into_iter()
-                .zip(quick_queries)
-                {
-                    if ui.button(&tag_msg).outline().small().clicked() {
-                        quick_tag = Some(query.to_string());
+                    for word in hot_words.iter().take(8) {
+                        if ui.button(word.as_str()).outline().small().clicked() {
+                            quick_tag = Some(word.clone());
+                        }
                     }
                 }
             });
@@ -400,6 +434,14 @@ impl BlmApp {
         if let Some(tag) = quick_tag {
             self.state.search_input = tag;
             self.state.submit_search();
+        }
+        if let Some(term) = history_pick {
+            self.state.search_input = term;
+            self.state.submit_search();
+        }
+        if clear_history {
+            self.state.persisted.settings.search_history.clear();
+            self.state.save_persisted();
         }
         if play_page {
             let tracks: Vec<Track> = self

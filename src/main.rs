@@ -14,6 +14,7 @@ mod platform;
 mod state;
 mod storage;
 mod ui;
+mod update;
 mod wake;
 
 use cpui_desktop::{Acquired, SingleInstance};

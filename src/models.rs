@@ -448,6 +448,9 @@ pub struct AppSettings {
     /// User keymap overrides in CPUI's `action = key, key` text form; empty means defaults.
     #[serde(default)]
     pub keymap_overrides: String,
+    /// Recently submitted search queries, most recent first (capped in `submit_search`).
+    #[serde(default)]
+    pub search_history: Vec<String>,
     #[serde(default)]
     pub eq: EqConfig,
 }
@@ -468,6 +471,7 @@ impl Default for AppSettings {
             lyrics_enabled: true,
             close_action: CloseAction::Ask,
             keymap_overrides: String::new(),
+            search_history: Vec::new(),
             eq: EqConfig::default(),
         }
     }

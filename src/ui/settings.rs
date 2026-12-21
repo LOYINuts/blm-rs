@@ -7,6 +7,7 @@ use cpui::{ButtonVariant, FileDialog, IconName, Ui, t};
 use crate::audio::eq::{EQ_BANDS, EQ_LABELS, EqConfig};
 use crate::i18n::{audio_quality_msg, available_languages, eq_preset_msg, theme_preset_msg};
 use crate::models::{AudioQuality, CloseAction, ThemePreset};
+use crate::state::UpdateCheck;
 use crate::ui::BlmApp;
 use crate::ui::actions::{SETTINGS_SHORTCUTS, build_keymap, default_keymap_text, parse_keymap};
 
@@ -308,6 +309,51 @@ impl BlmApp {
                         ui.text(t!("settings-about-copyright")).text_sm().muted();
                         ui.text(t!("settings-about-license")).text_sm().muted();
                         ui.text(t!("settings-about-disclaimer")).text_sm().muted();
+                        ui.separator();
+                        ui.row().w_fill().items_center().gap(8).children(|ui| {
+                            ui.text(t!(
+                                "settings-about-version",
+                                version = env!("CARGO_PKG_VERSION")
+                            ))
+                            .text_sm()
+                            .muted();
+                            let checking = matches!(self.state.update_check, UpdateCheck::Checking);
+                            if ui
+                                .button(t!("settings-about-check-update"))
+                                .outline()
+                                .small()
+                                .icon(IconName::Refresh)
+                                .loading(checking)
+                                .disabled(checking)
+                                .clicked()
+                            {
+                                self.state.check_for_updates();
+                            }
+                            match self.state.update_check.clone() {
+                                UpdateCheck::Idle => {}
+                                UpdateCheck::Checking => {
+                                    ui.text(t!("settings-update-checking")).text_sm().muted();
+                                }
+                                UpdateCheck::UpToDate => {
+                                    ui.text(t!("settings-update-latest")).text_sm().muted();
+                                }
+                                UpdateCheck::Available { version, url } => {
+                                    ui.text(t!(
+                                        "settings-update-available",
+                                        version = version.as_str()
+                                    ))
+                                    .text_sm();
+                                    if ui.button(t!("settings-update-open")).small().clicked() {
+                                        self.state.open_external_url(url);
+                                    }
+                                }
+                                UpdateCheck::Failed(err) => {
+                                    ui.text(t!("settings-update-failed", err = err.as_str()))
+                                        .text_sm()
+                                        .muted();
+                                }
+                            }
+                        });
                         ui.flow().gap(8).children(|ui| {
                             if ui
                                 .button(t!("settings-about-source-btn"))

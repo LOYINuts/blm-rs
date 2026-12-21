@@ -120,6 +120,8 @@ search-subtitle-results = Page { $page } · { $count ->
 }
 search-play-page = Play Page
 search-quick-explore = Quick Explore:
+search-history-title = Recent:
+search-history-clear = Clear
 search-loading = Searching Bilibili for "{ $query }"...
 search-empty-title = Search Bilibili Music
 search-empty = Type a keyword or paste a BV ID in the search bar above.
@@ -313,6 +315,13 @@ settings-about-license = Licensed under the GNU General Public License v3.0 only
 settings-about-disclaimer = Unofficial third-party client; not affiliated with or endorsed by Bilibili. Bilibili and its logo are trademarks of their owner.
 settings-about-source-btn = Source Code
 settings-about-license-btn = View License
+settings-about-version = Version { $version }
+settings-about-check-update = Check for Updates
+settings-update-checking = Checking...
+settings-update-latest = You're up to date.
+settings-update-available = New version { $version } is available.
+settings-update-failed = Check failed: { $err }
+settings-update-open = Download
 
 ## Shortcut descriptions & accessibility labels
 shortcut-play-pause = Play / Pause

@@ -201,6 +201,22 @@ pub enum AsyncEvent {
         result: Result<LyricsDoc, String>,
     },
     SystemFontsLoaded(Vec<String>),
+    HotWordsLoaded(Result<Vec<String>, String>),
+    UpdateChecked(Result<Option<crate::update::ReleaseInfo>, String>),
+}
+
+/// Status of the on-demand "check for updates" action shown in the About card.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum UpdateCheck {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available {
+        version: String,
+        url: String,
+    },
+    Failed(String),
 }
 
 pub struct AppState {
@@ -255,6 +271,12 @@ pub struct AppState {
     pub search_has_more: bool,
     pub search_loading: bool,
     pub search_error: Option<String>,
+    /// Live trending search keywords fetched from Bilibili for the search box.
+    pub hot_words: Vec<String>,
+    hot_words_loading: bool,
+    hot_words_fetched_at: Option<Instant>,
+    /// Result of the most recent manual update check.
+    pub update_check: UpdateCheck,
     pub cache_clearing: bool,
     search_request_id: u64,
 
@@ -836,6 +858,10 @@ impl AppState {
             search_has_more: false,
             search_loading: false,
             search_error: None,
+            hot_words: Vec::new(),
+            hot_words_loading: false,
+            hot_words_fetched_at: None,
+            update_check: UpdateCheck::Idle,
             cache_clearing: false,
             search_request_id: 0,
             selected_video: None,
@@ -1039,9 +1065,10 @@ impl AppState {
         });
     }
 
-    pub fn open_external_url(&self, url: &'static str) {
+    pub fn open_external_url(&self, url: impl Into<String>) {
+        let url = url.into();
         self.rt.spawn_blocking(move || {
-            crate::platform::open_url(url);
+            crate::platform::open_url(&url);
         });
     }
 
@@ -1360,7 +1387,63 @@ impl AppState {
         self.search_page = 1;
         self.search_has_more = false;
         self.search_results.clear();
+        self.record_search_history(&query);
         self.run_search(query, 1);
+    }
+
+    /// Records a submitted query at the front of the local search history (deduped, capped).
+    fn record_search_history(&mut self, query: &str) {
+        let query = query.trim();
+        if query.is_empty() {
+            return;
+        }
+        let history = &mut self.persisted.settings.search_history;
+        history.retain(|h| !h.eq_ignore_ascii_case(query));
+        history.insert(0, query.to_string());
+        if history.len() > 12 {
+            history.truncate(12);
+        }
+        self.save_persisted();
+    }
+
+    /// Fetches Bilibili's live trending search keywords once per session (10-minute TTL), falling
+    /// back silently to the curated defaults if unavailable.
+    pub fn ensure_hot_words(&mut self) {
+        if self.hot_words_loading {
+            return;
+        }
+        if !self.hot_words.is_empty()
+            && self
+                .hot_words_fetched_at
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(600))
+        {
+            return;
+        }
+        self.hot_words_loading = true;
+        let bili = self.bili.clone();
+        let tx = self.evt_tx.clone();
+        self.rt.spawn(async move {
+            let res = bili
+                .fetch_hot_search_words(8)
+                .await
+                .map_err(|e| e.to_string());
+            tx.send(AsyncEvent::HotWordsLoaded(res));
+        });
+    }
+
+    /// Kicks off an explicit, on-demand update check (no background polling).
+    pub fn check_for_updates(&mut self) {
+        if matches!(self.update_check, UpdateCheck::Checking) {
+            return;
+        }
+        self.update_check = UpdateCheck::Checking;
+        let tx = self.evt_tx.clone();
+        self.rt.spawn(async move {
+            let res = crate::update::fetch_latest_release(env!("CARGO_PKG_VERSION"))
+                .await
+                .map_err(|e| e.to_string());
+            tx.send(AsyncEvent::UpdateChecked(res));
+        });
     }
 
     pub fn run_search(&mut self, query: String, page: u32) {
@@ -4144,6 +4227,25 @@ impl AppState {
                 }
                 AsyncEvent::SystemFontsLoaded(fonts) => {
                     self.system_fonts = fonts;
+                }
+                AsyncEvent::HotWordsLoaded(result) => {
+                    self.hot_words_loading = false;
+                    self.hot_words_fetched_at = Some(Instant::now());
+                    if let Ok(words) = result
+                        && !words.is_empty()
+                    {
+                        self.hot_words = words;
+                    }
+                }
+                AsyncEvent::UpdateChecked(result) => {
+                    self.update_check = match result {
+                        Ok(Some(info)) => UpdateCheck::Available {
+                            version: info.version,
+                            url: info.url,
+                        },
+                        Ok(None) => UpdateCheck::UpToDate,
+                        Err(err) => UpdateCheck::Failed(err),
+                    };
                 }
             }
         }
