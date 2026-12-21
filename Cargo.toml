@@ -54,11 +54,8 @@ panic = "abort"
 [target."cfg(windows)".dependencies]
 windows-dpapi = "0.2"
 
-[target.'cfg(target_os = "macos")'.dependencies]
-keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3.6.3", default-features = false, features = ["async-io", "async-secret-service", "crypto-rust"] }
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+keyring = { version = "4.2", default-features = false, features = ["v1"] }
 
 [package.metadata.packager]
 product-name = "blm-rs"
