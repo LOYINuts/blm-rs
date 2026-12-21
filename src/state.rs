@@ -271,7 +271,7 @@ pub struct AppState {
     pub search_has_more: bool,
     pub search_loading: bool,
     pub search_error: Option<String>,
-    /// Live trending search keywords fetched from Bilibili for the search box.
+    /// Live music trending search keywords fetched for the search box.
     pub hot_words: Vec<String>,
     hot_words_loading: bool,
     hot_words_fetched_at: Option<Instant>,
@@ -1406,7 +1406,7 @@ impl AppState {
         self.save_persisted();
     }
 
-    /// Fetches Bilibili's live trending search keywords once per session (10-minute TTL), falling
+    /// Fetches live music trending search keywords once per session (10-minute TTL), falling
     /// back silently to the curated defaults if unavailable.
     pub fn ensure_hot_words(&mut self) {
         if self.hot_words_loading {
