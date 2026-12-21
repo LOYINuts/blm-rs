@@ -20,7 +20,12 @@ pub struct ReleaseInfo {
 /// Parses a leading `major.minor.patch` from a version/tag, ignoring a leading `v` and any
 /// pre-release/build suffix (`-rc.1`, `+meta`).
 fn parse_version(raw: &str) -> Option<(u64, u64, u64)> {
-    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    let trimmed = raw.trim();
+    // Accept a single optional `v`/`V` prefix only.
+    let trimmed = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
     let core = trimmed.split(['-', '+']).next().unwrap_or(trimmed);
     let mut parts = core.split('.');
     let major = parts.next()?.trim().parse().ok()?;
@@ -63,6 +68,10 @@ pub async fn fetch_latest_release(current: &str) -> Result<Option<ReleaseInfo>> 
     if tag.is_empty() {
         bail!("missing tag_name");
     }
+    if parse_version(tag).is_none() {
+        // A non-semver tag must not be silently reported as "up to date".
+        bail!("unrecognized release tag: {tag}");
+    }
     if !is_newer(current, tag) {
         return Ok(None);
     }
@@ -88,6 +97,8 @@ mod tests {
         assert_eq!(parse_version("1.2"), Some((1, 2, 0)));
         assert_eq!(parse_version("2.0.0-rc.1"), Some((2, 0, 0)));
         assert_eq!(parse_version("bad"), None);
+        // Only a single `v` prefix is accepted.
+        assert_eq!(parse_version("vv1.2.3"), None);
     }
 
     #[test]

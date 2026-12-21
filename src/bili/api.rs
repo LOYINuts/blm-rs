@@ -312,7 +312,8 @@ impl BiliClient {
     /// Tries the signed `search/square` endpoint first, then the legacy unsigned `hotword`
     /// endpoint; an empty vector means "no keywords available" so the UI keeps its fallback.
     pub async fn fetch_hot_search_words(&self, limit: usize) -> Result<Vec<String>> {
-        let limit = limit.clamp(1, 20).to_string();
+        let limit_count = limit.clamp(1, 20);
+        let limit = limit_count.to_string();
         if let Ok(json) = self
             .fetch_wbi_json_raw(
                 "https://api.bilibili.com/x/web-interface/search/square",
@@ -323,8 +324,9 @@ impl BiliClient {
             )
             .await
         {
-            let words = parse_hot_search_words(&json);
+            let mut words = parse_hot_search_words(&json);
             if !words.is_empty() {
+                words.truncate(limit_count);
                 return Ok(words);
             }
         }
@@ -340,7 +342,9 @@ impl BiliClient {
             bail!("{}", t!("err-bili-http", status = status.as_str()));
         }
         let json: serde_json::Value = resp.json().await.map_err(bili_response_err)?;
-        Ok(parse_hot_search_words(&json))
+        let mut words = parse_hot_search_words(&json);
+        words.truncate(limit_count);
+        Ok(words)
     }
 
     pub async fn fetch_music_ranking(&self) -> Result<Vec<SearchItem>> {
