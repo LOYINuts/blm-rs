@@ -167,6 +167,10 @@ pub struct BlmApp {
     pub(super) period_picker_chips: Vec<(usize, u16, u64, String)>,
     pub(super) login_method: LoginMethod,
     pub(super) keymap_edit: Option<String>,
+    /// Cached, already-formatted keymap problems so the settings page does not re-parse the
+    /// textarea every frame.
+    pub(super) keymap_problems: Vec<String>,
+    pub(super) keymap_problems_for: Option<String>,
     pub(super) now_playing_tab: NowPlayingTab,
     pub(super) last_non_queue_tab: NavTab,
     pub(super) mini_mode: bool,
@@ -306,6 +310,8 @@ impl BlmApp {
             period_picker_chips: Vec::new(),
             login_method: LoginMethod::QrCode,
             keymap_edit: None,
+            keymap_problems: Vec::new(),
+            keymap_problems_for: None,
             now_playing_tab: NowPlayingTab::Lyrics,
             last_non_queue_tab: NavTab::Discover,
             mini_mode: false,

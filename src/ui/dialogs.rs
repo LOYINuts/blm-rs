@@ -573,8 +573,7 @@ impl BlmApp {
                                         });
                                 } else {
                                     let fetching = self.state.qr_session.is_none()
-                                        && self.state.qr_status_text
-                                            == t!("status-qr-fetching").to_string();
+                                        && self.state.qr_poll_active;
                                     ui.column().size(208, 208).center().children(|ui| {
                                         if fetching {
                                             ui.spinner();

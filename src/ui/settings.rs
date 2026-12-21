@@ -3,6 +3,7 @@
 //! font options.
 
 use cpui::{ButtonVariant, FileDialog, IconName, Ui, t};
+use std::fmt::Write as _;
 
 use crate::audio::eq::{EQ_BANDS, EQ_LABELS, EqConfig};
 use crate::i18n::{audio_quality_msg, available_languages, eq_preset_msg, theme_preset_msg};
@@ -10,6 +11,7 @@ use crate::models::{AudioQuality, CloseAction, ThemePreset};
 use crate::state::UpdateCheck;
 use crate::ui::BlmApp;
 use crate::ui::actions::{SETTINGS_SHORTCUTS, build_keymap, default_keymap_text, parse_keymap};
+use crate::ui::widgets::StackBuf;
 
 impl BlmApp {
     pub(super) fn render_equalizer_page(&mut self, ui: &mut Ui<'_>) {
@@ -101,8 +103,9 @@ impl BlmApp {
                                 }
                                 let gain = eq.gains_db[i];
                                 let sign = if gain > 0.05 { "+" } else { "" };
-                                let gain_text = format!("{sign}{gain:.1}");
-                                ui.text(t!("eq-band-value", value = gain_text.as_str()))
+                                let mut gain_buf = StackBuf::<24>::new();
+                                let _ = write!(gain_buf, "{sign}{gain:.1}");
+                                ui.text(t!("eq-band-value", value = gain_buf.as_str()))
                                     .w(68)
                                     .mono()
                                     .text_sm()
@@ -258,7 +261,9 @@ impl BlmApp {
                                 stored.clone()
                             });
                         }
-                        let mut text = self.keymap_edit.clone().unwrap_or_default();
+                        // Move the draft out instead of cloning it every frame; CPUI edits it in
+                        // place and it is put back below.
+                        let mut text = self.keymap_edit.take().unwrap_or_default();
                         let changed = ui
                             .textarea(&mut text)
                             .multiline(9)
@@ -274,17 +279,26 @@ impl BlmApp {
                             };
                             self.state.persisted.settings.keymap_overrides = saved;
                             self.state.save_persisted();
-                            ui.set_keymap(parse_keymap(&text).0);
-                            self.keymap_edit = Some(text.clone());
                         }
-                        let (_, problems) = parse_keymap(&text);
-                        for problem in &problems {
-                            let message = keymap_problem_text(problem);
+                        // Re-parse only when the text changed (or on first render), not every frame.
+                        if changed || self.keymap_problems_for.as_deref() != Some(text.as_str()) {
+                            let (keymap, problems) = parse_keymap(&text);
+                            if changed {
+                                ui.set_keymap(keymap);
+                            }
+                            self.keymap_problems = problems
+                                .iter()
+                                .map(|p| keymap_problem_text(p).to_string())
+                                .collect();
+                            self.keymap_problems_for = Some(text.clone());
+                        }
+                        for message in &self.keymap_problems {
                             ui.row().items_center().gap(6).children(|ui| {
                                 ui.icon(IconName::Warning).size(12).text_color(accent);
                                 ui.text(message.as_str()).text_sm().muted();
                             });
                         }
+                        self.keymap_edit = Some(text);
                         if ui
                             .button(t!("settings-shortcuts-reset"))
                             .outline()
