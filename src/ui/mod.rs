@@ -441,6 +441,8 @@ impl BlmApp {
             // all windows.
             ui.set_language(code);
             ui.set_title(t!("app-title"));
+            // Localized keymap problem messages were cached in the previous language.
+            self.keymap_problems_for = None;
             self.refresh_tray_menu_force();
         }
         let want_scale = self.state.clamped_text_scale();

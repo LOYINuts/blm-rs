@@ -297,7 +297,7 @@ impl BlmApp {
                 ui.flow().w_fill().gap(8).items_center().children(|ui| {
                     ui.text(t!("search-history-title")).text_sm().muted();
                     for (idx, term) in history.iter().take(8).enumerate() {
-                        ui.key(idx, |ui| {
+                        ui.key(("search_history", idx), |ui| {
                             if ui.button(term.as_str()).ghost().small().clicked() {
                                 history_pick = Some(term.clone());
                             }
