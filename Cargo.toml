@@ -1,6 +1,6 @@
 [package]
 name = "blm-rs"
-version = "0.3.5"
+version = "0.3.6"
 edition = "2024"
 description = "An unofficial lightweight, portable, native Bilibili Music desktop client built with Rust and CPUI"
 license = "GPL-3.0-only"
