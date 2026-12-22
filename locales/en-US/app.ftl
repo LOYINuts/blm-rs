@@ -301,13 +301,13 @@ settings-download-dir-reset = Reset Default
 settings-download-dir-open = Open Downloads
 settings-download-dialog-title = Choose Music Download Folder
 settings-shortcuts-title = Keyboard Shortcuts
-settings-shortcuts-customize-title = Customize
-settings-shortcuts-customize-hint = One action per line: action = key, key. Leave the keys empty to disable it.
+settings-shortcuts-edit = Change
+settings-shortcuts-disable = Disable
+settings-shortcuts-restore = Restore
+settings-shortcuts-unbound = Not bound
+settings-shortcuts-capturing = Press shortcut... (Esc to cancel)
+settings-shortcuts-conflict = { $key } is already used by "{ $other }"
 settings-shortcuts-reset = Reset to Defaults
-settings-shortcuts-err-syntax = Line { $line }: expected `action = key`
-settings-shortcuts-err-unknown-action = Line { $line }: unknown action "{ $name }"
-settings-shortcuts-err-unknown-key = Line { $line }: unknown key "{ $key }"
-settings-shortcuts-err-taken = Line { $line }: "{ $key }" is already bound to "{ $other }"
 settings-about-title = About blm-rs
 settings-about-desc = Unofficial Bilibili Music desktop client (GPL-3.0-only)
 settings-about-copyright = Copyright (C) 2026 blm-rs contributors
