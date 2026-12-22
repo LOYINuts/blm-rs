@@ -166,11 +166,10 @@ pub struct BlmApp {
     pub(super) period_picker_years: Vec<u16>,
     pub(super) period_picker_chips: Vec<(usize, u16, u64, String)>,
     pub(super) login_method: LoginMethod,
-    pub(super) keymap_edit: Option<String>,
-    /// Cached, already-formatted keymap problems so the settings page does not re-parse the
-    /// textarea every frame.
-    pub(super) keymap_problems: Vec<String>,
-    pub(super) keymap_problems_for: Option<String>,
+    /// Action currently waiting for the user to press a new shortcut in Settings.
+    shortcut_capture: Option<actions::AppAction>,
+    /// Last recorded shortcut rejected because another action still uses it.
+    shortcut_conflict: Option<actions::ShortcutConflict>,
     pub(super) now_playing_tab: NowPlayingTab,
     pub(super) last_non_queue_tab: NavTab,
     pub(super) mini_mode: bool,
@@ -309,9 +308,8 @@ impl BlmApp {
             period_picker_years: Vec::new(),
             period_picker_chips: Vec::new(),
             login_method: LoginMethod::QrCode,
-            keymap_edit: None,
-            keymap_problems: Vec::new(),
-            keymap_problems_for: None,
+            shortcut_capture: None,
+            shortcut_conflict: None,
             now_playing_tab: NowPlayingTab::Lyrics,
             last_non_queue_tab: NavTab::Discover,
             mini_mode: false,
@@ -441,8 +439,6 @@ impl BlmApp {
             // all windows.
             ui.set_language(code);
             ui.set_title(t!("app-title"));
-            // Localized keymap problem messages were cached in the previous language.
-            self.keymap_problems_for = None;
             self.refresh_tray_menu_force();
         }
         let want_scale = self.state.clamped_text_scale();
@@ -1067,7 +1063,10 @@ impl App for BlmApp {
 
         self.sync_theme_and_locale(ui);
         self.poll_file_dialogs(ui);
-        self.handle_actions(ui);
+        let capturing_shortcut = self.handle_shortcut_capture(ui);
+        if !capturing_shortcut {
+            self.handle_actions(ui);
+        }
         if self.state.active_tab != NavTab::Queue {
             self.last_non_queue_tab = self.state.active_tab;
         }
@@ -1969,6 +1968,148 @@ mod ui_render_tests {
         }
         assert!(h.app.state.persisted.downloads.is_empty());
         assert!(!path.exists());
+
+        h.app.state.audio.shutdown();
+    }
+
+    fn scroll_shortcut_row_into_view(h: &mut Harness<BlmApp>, label: &str) {
+        for _ in 0..60 {
+            let el = h.find(Role::Label, label).expect("shortcut row label");
+            let r = el.rect();
+            let cy = r.y + r.h / 2.0;
+            if (180.0..=520.0).contains(&cy) {
+                return;
+            }
+            let dy = if cy < 180.0 { -140.0 } else { 140.0 };
+            h.scroll_at((700.0, 320.0), 0.0, dy);
+        }
+        panic!("could not scroll shortcut row {label:?} into view");
+    }
+
+    fn click_shortcut_row_button(h: &mut Harness<BlmApp>, label: &str, button_name: &str) {
+        scroll_shortcut_row_into_view(h, label);
+        let row_label = h.find(Role::Label, label).expect("shortcut row label");
+        let lr = row_label.rect();
+        let ly = lr.y + lr.h / 2.0;
+        let target = h
+            .all(Role::Button)
+            .into_iter()
+            .filter(|button| button.name() == Some(button_name))
+            .filter_map(|button| {
+                let r = button.rect();
+                let cx = r.x + r.w / 2.0;
+                let cy = r.y + r.h / 2.0;
+                ((cy - ly).abs() < 10.0 && cx > lr.x + 20.0).then_some((cx, button.center()))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, center)| center)
+            .unwrap_or_else(|| panic!("button {button_name:?} for row {label:?} not found"));
+        assert!((0.0..1220.0).contains(&target.0) && (0.0..780.0).contains(&target.1));
+        h.click_at(target);
+        h.frame();
+    }
+
+    #[test]
+    fn test_settings_shortcut_recording() {
+        let _guard = lock_ui_lang_test();
+        let mut h = new_harness(sample_app_with_lyrics());
+        h.app.state.active_tab = NavTab::Settings;
+        h.frame();
+
+        // 1. Disabling a shortcut removes only the key binding; the UI button still triggers it.
+        click_shortcut_row_button(&mut h, "静音切换", "禁用");
+        assert_eq!(
+            h.app.state.persisted.settings.keymap_overrides,
+            "toggle_mute =\n"
+        );
+        let muted = h.app.state.muted;
+        h.shortcut(Shortcut::command('m'));
+        assert_eq!(h.app.state.muted, muted);
+        h.click(Role::Button, "静音");
+        assert_eq!(h.app.state.muted, !muted);
+
+        // 2. Recording a new shortcut replaces the binding and applies immediately.
+        click_shortcut_row_button(&mut h, "静音切换", "修改");
+        assert_eq!(h.app.shortcut_capture, Some(actions::AppAction::ToggleMute));
+        h.shortcut(Shortcut::command('k'));
+        assert_eq!(h.app.shortcut_capture, None);
+        assert_eq!(
+            h.app.state.persisted.settings.keymap_overrides,
+            "toggle_mute = mod-k\n"
+        );
+        let muted = h.app.state.muted;
+        h.shortcut(Shortcut::command('m'));
+        assert_eq!(h.app.state.muted, muted);
+        h.shortcut(Shortcut::command('k'));
+        assert_eq!(h.app.state.muted, !muted);
+
+        // 3. A conflicting shortcut is rejected, keeps capture active, and does not trigger the
+        //    owning action or any other global action.
+        click_shortcut_row_button(&mut h, "搜索 / BV 直达", "修改");
+        assert_eq!(
+            h.app.shortcut_capture,
+            Some(actions::AppAction::FocusSearch)
+        );
+        h.shortcut(Shortcut::command('k'));
+        assert_eq!(
+            h.app.shortcut_capture,
+            Some(actions::AppAction::FocusSearch)
+        );
+        assert_eq!(
+            h.app.shortcut_conflict,
+            Some(actions::ShortcutConflict {
+                action: actions::AppAction::FocusSearch,
+                shortcut: Shortcut::parse("mod-k").unwrap(),
+                owner: actions::AppAction::ToggleMute,
+            })
+        );
+        assert_eq!(h.app.state.active_tab, NavTab::Settings);
+        assert_eq!(
+            h.app.state.persisted.settings.keymap_overrides,
+            "toggle_mute = mod-k\n"
+        );
+        assert!(
+            h.all(Role::Label).iter().any(|label| {
+                label
+                    .name()
+                    .is_some_and(|name| name.contains("静音切换") && name.contains("已被"))
+            }),
+            "conflict message should be visible"
+        );
+
+        // 4. Esc cancels capture without touching the bindings.
+        h.key(Key::Escape);
+        assert_eq!(h.app.shortcut_capture, None);
+        assert_eq!(h.app.shortcut_conflict, None);
+        assert_eq!(
+            h.app.state.persisted.settings.keymap_overrides,
+            "toggle_mute = mod-k\n"
+        );
+
+        // 5. Restore puts the action's defaults back and drops the override.
+        click_shortcut_row_button(&mut h, "静音切换", "恢复");
+        assert_eq!(h.app.state.persisted.settings.keymap_overrides, "");
+        let muted = h.app.state.muted;
+        h.shortcut(Shortcut::command('m'));
+        assert_eq!(h.app.state.muted, !muted);
+
+        // 6. Global reset clears all overrides.
+        click_shortcut_row_button(&mut h, "切换桌面歌词", "禁用");
+        assert_eq!(
+            h.app.state.persisted.settings.keymap_overrides,
+            "toggle_desktop_lyrics =\n"
+        );
+        let lyrics_before = h.app.desktop_lyrics_open;
+        h.shortcut(Shortcut::command('l'));
+        assert_eq!(h.app.desktop_lyrics_open, lyrics_before);
+        h.scroll_at((700.0, 320.0), 0.0, -2000.0);
+        h.click(Role::Button, "恢复默认");
+        h.frame();
+        assert_eq!(h.app.state.persisted.settings.keymap_overrides, "");
+        assert!(h.app.shortcut_capture.is_none());
+        assert!(h.app.shortcut_conflict.is_none());
+        h.shortcut(Shortcut::command('l'));
+        assert_eq!(h.app.desktop_lyrics_open, !lyrics_before);
 
         h.app.state.audio.shutdown();
     }

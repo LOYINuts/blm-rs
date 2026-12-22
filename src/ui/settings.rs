@@ -10,7 +10,10 @@ use crate::i18n::{audio_quality_msg, available_languages, eq_preset_msg, theme_p
 use crate::models::{AudioQuality, CloseAction, ThemePreset};
 use crate::state::UpdateCheck;
 use crate::ui::BlmApp;
-use crate::ui::actions::{SETTINGS_SHORTCUTS, build_keymap, default_keymap_text, parse_keymap};
+use crate::ui::actions::{
+    SETTINGS_ACTIONS, action_label, action_shortcuts, build_keymap, default_shortcuts,
+    with_action_shortcuts,
+};
 use crate::ui::widgets::StackBuf;
 
 impl BlmApp {
@@ -215,101 +218,156 @@ impl BlmApp {
                         self.render_settings_storage_card(ui);
                     }
 
-                    // Keyboard Shortcuts Card (dynamic `ui.key_for` + native `ui.kbd` keycaps)
+                    // Keyboard Shortcuts Card: per-action recording with native `ui.kbd` caps
                     ui.card().gap(10).children(|ui| {
-                        ui.row().items_center().gap(6).children(|ui| {
-                            ui.icon(IconName::Keyboard).size(16).text_color(accent);
-                            ui.text(t!("settings-shortcuts-title")).font_semibold();
-                        });
-                        ui.grid(220).w_fill().gap(8).children(|ui| {
-                            for &(action, label_fn) in SETTINGS_SHORTCUTS {
+                        let stored = self.state.persisted.settings.keymap_overrides.clone();
+                        let mut next_overrides: Option<String> = None;
+                        let mut start_capture = None;
+
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .justify_between()
+                            .children(|ui| {
+                                ui.row().items_center().gap(6).children(|ui| {
+                                    ui.icon(IconName::Keyboard).size(16).text_color(accent);
+                                    ui.text(t!("settings-shortcuts-title")).font_semibold();
+                                });
+                                if !stored.trim().is_empty()
+                                    && ui
+                                        .button(t!("settings-shortcuts-reset"))
+                                        .ghost()
+                                        .small()
+                                        .icon(IconName::RotateCcw)
+                                        .clicked()
+                                {
+                                    next_overrides = Some(String::new());
+                                }
+                            });
+
+                        ui.grid(480).w_fill().gap(8).children(|ui| {
+                            for &action in SETTINGS_ACTIONS {
+                                let keys = action_shortcuts(&stored, action);
+                                let defaults = default_shortcuts(action);
+                                let modified = keys != defaults;
+                                let capturing = self.shortcut_capture == Some(action);
+                                let conflict = self
+                                    .shortcut_conflict
+                                    .filter(|conflict| conflict.action == action);
                                 ui.key(action as usize, |ui| {
-                                    ui.row()
-                                        .w_fill()
-                                        .min_w(0)
-                                        .gap(8)
-                                        .items_center()
-                                        .justify_between()
-                                        .px(8)
-                                        .py(4)
-                                        .rounded_md()
-                                        .bg_muted()
-                                        .children(|ui| {
-                                            ui.text(label_fn()).text_sm().muted().truncate();
-                                            if let Some(sc) = ui.key_for(action) {
-                                                ui.kbd(sc);
-                                            }
-                                        });
+                                    ui.column().w_fill().min_w(0).gap(4).children(|ui| {
+                                        ui.row()
+                                            .w_fill()
+                                            .min_w(0)
+                                            .gap(8)
+                                            .items_center()
+                                            .justify_between()
+                                            .px(8)
+                                            .py(4)
+                                            .rounded_md()
+                                            .bg_muted()
+                                            .children(|ui| {
+                                                ui.text(action_label(action))
+                                                    .text_sm()
+                                                    .muted()
+                                                    .truncate();
+                                                if capturing {
+                                                    ui.text(t!("settings-shortcuts-capturing"))
+                                                        .text_sm()
+                                                        .text_color(accent)
+                                                        .truncate();
+                                                } else {
+                                                    ui.row().items_center().gap(6).children(|ui| {
+                                                        if keys.is_empty() {
+                                                            ui.text(t!(
+                                                                "settings-shortcuts-unbound"
+                                                            ))
+                                                            .text_sm()
+                                                            .muted();
+                                                        } else {
+                                                            for sc in &keys {
+                                                                ui.kbd(*sc);
+                                                            }
+                                                        }
+                                                        if ui
+                                                            .button(t!("settings-shortcuts-edit"))
+                                                            .outline()
+                                                            .small()
+                                                            .clicked()
+                                                        {
+                                                            start_capture = Some(action);
+                                                        }
+                                                        if !keys.is_empty()
+                                                            && ui
+                                                                .button(t!(
+                                                                    "settings-shortcuts-disable"
+                                                                ))
+                                                                .ghost()
+                                                                .small()
+                                                                .clicked()
+                                                        {
+                                                            next_overrides =
+                                                                Some(with_action_shortcuts(
+                                                                    &stored,
+                                                                    action,
+                                                                    &[],
+                                                                ));
+                                                        }
+                                                        if modified
+                                                            && ui
+                                                                .button(t!(
+                                                                    "settings-shortcuts-restore"
+                                                                ))
+                                                                .ghost()
+                                                                .small()
+                                                                .clicked()
+                                                        {
+                                                            next_overrides =
+                                                                Some(with_action_shortcuts(
+                                                                    &stored, action, &defaults,
+                                                                ));
+                                                        }
+                                                    });
+                                                }
+                                            });
+                                        if let Some(conflict) = conflict {
+                                            let key_text = conflict.shortcut.to_string();
+                                            let other_text =
+                                                action_label(conflict.owner).to_string();
+                                            ui.row().items_center().gap(6).children(|ui| {
+                                                ui.icon(IconName::Warning)
+                                                    .size(12)
+                                                    .text_color(accent);
+                                                ui.text(
+                                                    t!(
+                                                        "settings-shortcuts-conflict",
+                                                        key = key_text.as_str(),
+                                                        other = other_text.as_str()
+                                                    )
+                                                    .to_string(),
+                                                )
+                                                .text_sm()
+                                                .muted();
+                                            });
+                                        }
+                                    });
                                 });
                             }
                         });
 
-                        ui.separator();
-                        ui.text(t!("settings-shortcuts-customize-title"))
-                            .text_sm()
-                            .font_medium();
-                        ui.text(t!("settings-shortcuts-customize-hint"))
-                            .text_sm()
-                            .muted();
-
-                        let default_text = default_keymap_text();
-                        if self.keymap_edit.is_none() {
-                            let stored = &self.state.persisted.settings.keymap_overrides;
-                            self.keymap_edit = Some(if stored.trim().is_empty() {
-                                default_text.to_string()
-                            } else {
-                                stored.clone()
-                            });
-                        }
-                        // Move the draft out instead of cloning it every frame; CPUI edits it in
-                        // place and it is put back below.
-                        let mut text = self.keymap_edit.take().unwrap_or_default();
-                        let changed = ui
-                            .textarea(&mut text)
-                            .multiline(9)
-                            .mono()
-                            .no_wrap()
-                            .w_fill()
-                            .changed();
-                        if changed {
-                            let saved = if text == default_text {
-                                String::new()
-                            } else {
-                                text.clone()
-                            };
-                            self.state.persisted.settings.keymap_overrides = saved;
-                            self.state.save_persisted();
-                        }
-                        // Re-parse only when the text changed (or on first render), not every frame.
-                        if changed || self.keymap_problems_for.as_deref() != Some(text.as_str()) {
-                            let (keymap, problems) = parse_keymap(&text);
-                            if changed {
-                                ui.set_keymap(keymap);
+                        if let Some(value) = next_overrides {
+                            self.shortcut_capture = None;
+                            self.shortcut_conflict = None;
+                            if self.state.persisted.settings.keymap_overrides != value {
+                                self.state.persisted.settings.keymap_overrides = value;
+                                self.state.save_persisted();
                             }
-                            self.keymap_problems = problems
-                                .iter()
-                                .map(|p| keymap_problem_text(p).to_string())
-                                .collect();
-                            self.keymap_problems_for = Some(text.clone());
-                        }
-                        for message in &self.keymap_problems {
-                            ui.row().items_center().gap(6).children(|ui| {
-                                ui.icon(IconName::Warning).size(12).text_color(accent);
-                                ui.text(message.as_str()).text_sm().muted();
-                            });
-                        }
-                        self.keymap_edit = Some(text);
-                        if ui
-                            .button(t!("settings-shortcuts-reset"))
-                            .outline()
-                            .small()
-                            .icon(IconName::RotateCcw)
-                            .clicked()
-                        {
-                            self.state.persisted.settings.keymap_overrides.clear();
-                            self.state.save_persisted();
-                            ui.set_keymap(build_keymap(""));
-                            self.keymap_edit = Some(default_text.to_string());
+                            ui.set_keymap(build_keymap(
+                                &self.state.persisted.settings.keymap_overrides,
+                            ));
+                        } else if let Some(action) = start_capture {
+                            self.shortcut_capture = Some(action);
+                            self.shortcut_conflict = None;
                         }
                     });
 
@@ -718,35 +776,5 @@ impl BlmApp {
                 }
             });
         });
-    }
-}
-
-/// Renders a [`cpui::KeymapProblem`] in the UI language instead of CPUI's raw English text.
-fn keymap_problem_text(problem: &cpui::KeymapProblem) -> String {
-    use cpui::KeymapProblem;
-    match problem {
-        KeymapProblem::Syntax { line } => {
-            t!("settings-shortcuts-err-syntax", line = *line).to_string()
-        }
-        KeymapProblem::UnknownAction { line, name } => t!(
-            "settings-shortcuts-err-unknown-action",
-            line = *line,
-            name = name.as_str()
-        )
-        .to_string(),
-        KeymapProblem::UnknownKey { line, key } => t!(
-            "settings-shortcuts-err-unknown-key",
-            line = *line,
-            key = key.as_str()
-        )
-        .to_string(),
-        KeymapProblem::Taken { line, key, other } => t!(
-            "settings-shortcuts-err-taken",
-            line = *line,
-            key = key.as_str(),
-            other = *other
-        )
-        .to_string(),
-        _ => problem.to_string(),
     }
 }
